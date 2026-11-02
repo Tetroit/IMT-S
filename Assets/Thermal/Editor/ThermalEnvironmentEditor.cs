@@ -25,7 +25,8 @@ namespace IMT.Thermal
             {
                 EditorGUILayout.Space();
                 EditorGUILayout.HelpBox($"The site profile '{profile.DisplayName}' drives the location, the air's " +
-                                        "minimum, maximum, dew point and curve, and the Linke turbidity - those " +
+                                        "minimum, maximum, dew point and curve, the Linke turbidity" +
+                                        (profile.HasWind ? " and the wind" : "") + " - those " +
                                         "settings above are not used while it is set.\n" + profile.Provenance,
                                         MessageType.Info);
             }
@@ -43,6 +44,8 @@ namespace IMT.Thermal
                 EditorGUILayout.LabelField("Air Curve a, b, c", string.Format(inv, "{0:F2}, {1:F2}, {2:F2} h", site.a, site.b, site.c));
                 EditorGUILayout.LabelField("Linke Turbidity", string.Format(inv, "{0:F2}", site.linkeTurbidity));
             }
+            EditorGUILayout.LabelField("Wind (10 m)", site.windSpeed.ToString("F2", CultureInfo.InvariantCulture) +
+                                       " m/s" + (site.windFromProfile ? "  (profile)" : "  (setting)"));
             EditorGUILayout.LabelField("Simulated UTC",
                 environment.SunUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture));
             EditorGUILayout.LabelField("Sun Elevation", Degrees(sun.elevation));
@@ -80,6 +83,18 @@ namespace IMT.Thermal
                 (environment.SunlightIsPlaceholder ? "  (placeholder: flat 900, no diffuse)" : ""));
             EditorGUILayout.LabelField("Diffuse Horizontal", Watts(light.diffuseHorizontal));
             EditorGUILayout.LabelField("Global Horizontal", Watts(light.globalHorizontal));
+
+            // stored heat (item 5 step 2): per group, H and the weight of now and of the oldest sample
+            ThermalSurfaceGroup[] groups = ThermalSurfaceGroups.HistoryGroups;
+            for (int r = 0; r < groups.Length; r++)
+            {
+                double[] w = environment.HistoryWeightsOf[r];
+                EditorGUILayout.LabelField("Stored Heat, " + groups[r],
+                    string.Format(CultureInfo.InvariantCulture, "H {0:F2} W/m²K, now {1:F3}, {2:F1} h ago {3:F3}",
+                                  environment.HistoryConductance[r],
+                                  w[0], ThermalEnvironment.HistoryLagSeconds[w.Length - 1] / 3600.0, w[w.Length - 1]) +
+                    (environment.HistoryIsPlaceholder ? "  (not written: steady)" : ""));
+            }
         }
 
         // Nothing serialised changes as the clock runs, so without this the values would only

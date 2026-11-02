@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
 
@@ -20,7 +21,7 @@ namespace IMT.Thermal
         [Header("Site")]
         [Tooltip("Optional: a site profile from Assets/Thermal/Profiles (built by IMTNS/site_profile.py, D-016). " +
                  "When set, it drives the location and, through the year, the air's minimum, maximum, dew point " +
-                 "and curve, and the Linke turbidity: those settings below are then not used.")]
+                 "and curve, the Linke turbidity and, if it has one, the wind: those settings below are then not used.")]
         [SerializeField] ThermalSiteProfile m_SiteProfile;
 
         [Header("Atmosphere")]
@@ -39,7 +40,10 @@ namespace IMT.Thermal
         [SerializeField] float m_AirCurveA = 2.19f;
         [SerializeField] float m_AirCurveB = 2.58f;
         [SerializeField] float m_AirCurveC = 0.22f;
-        [SerializeField] float m_ConvectiveCoefficient = 15f;
+        [Tooltip("Wind speed, m/s, at 10 m over open terrain, as a weather station or ERA5-Land reports it. With each " +
+                 "material's surface group it sets the convection (item 6). 3 m/s is De Bilt's median over 2011-2025. " +
+                 "A site profile with wind replaces it with the clear day's wind through the day.")]
+        [SerializeField, Min(0)] float m_WindSpeed = 3f;
 
         [Header("Sky (D-013)")]
         [Tooltip("In-band (8-14 um) sky emissivity straight up. 0.191 is the fit to the reference " +
@@ -84,21 +88,30 @@ namespace IMT.Thermal
         [Tooltip("Leave empty to use the Lighting sun source, or the first directional light.")]
         [SerializeField] Light m_Sun;
 
-        // D-005: uniform in temperature, 1024 entries over 180-1200 K.
+        [Header("Atmosphere")]
+        [Tooltip("The atmosphere's band tables (Assets/Thermal/Atmosphere/default.atmosphere). Empty: no table is built.")]
+        [SerializeField] ThermalAtmosphere m_Atmosphere;
+        [Tooltip("The camera the atmosphere's table is built for; world y 0 is the ground. Leave empty to use the main " +
+                 "camera.")]
+        [SerializeField] Camera m_Camera;
+
+        // D-005: uniform in temperature, 1024 entries over 180-1200 K; since the atmosphere's step 2 one channel per
+        // sub-band (ThermalMath.SubBandEdges).
         const int k_LutSamples = 1024;
         const double k_LutLowK = 180, k_LutHighK = 1200;
 
         const double Deg2Rad = Math.PI / 180.0;
 
-        static readonly int k_Lut = Shader.PropertyToID("_ThermalLut");
+        static readonly int k_Lut = Shader.PropertyToID("_ThermalSubBandLut");
         static readonly int k_LutParams = Shader.PropertyToID("_ThermalLutParams");
         static readonly int k_AirT = Shader.PropertyToID("_ThermalAirTemperature");
+        static readonly int k_AirRadiance = Shader.PropertyToID("_ThermalAirSubBandRadiance");
         static readonly int k_SunDir = Shader.PropertyToID("_ThermalSunDirection");
         static readonly int k_DirectNormal = Shader.PropertyToID("_ThermalDirectNormalIrradiance");
         static readonly int k_DiffuseHorizontal = Shader.PropertyToID("_ThermalDiffuseHorizontalIrradiance");
         static readonly int k_GlobalHorizontal = Shader.PropertyToID("_ThermalGlobalHorizontalIrradiance");
         static readonly int k_GroundAlbedo = Shader.PropertyToID("_ThermalGroundAlbedo");
-        static readonly int k_Convective = Shader.PropertyToID("_ThermalConvectiveCoefficient");
+        static readonly int k_WindSpeed = Shader.PropertyToID("_ThermalWindSpeed");
 
         // D-013 sky tables. They hold dimensionless emissivities, so the diurnal air temperature never
         // forces a rebake - only an emissivity setting does. View is spaced evenly in sqrt(direction.y),
@@ -114,6 +127,11 @@ namespace IMT.Thermal
         // Built once, not per frame: the old per-frame build allocated a Texture2D every update and
         // never freed it, which a continuously running sim cannot survive.
         [NonSerialized] Texture2D m_Lut;
+        [NonSerialized] float[] m_LutData;    // the LUT's entries, four per temperature, for SubBandRadiance
+        [NonSerialized] Action<double, double[]> m_LutRadiance;   // the same read on that array, for worker threads
+
+        // The atmosphere's table (step 3), built off the main thread.
+        [NonSerialized] ThermalAtmosphereTable m_AtmosphereTable;
 
         [NonSerialized] Texture2D m_SkyView;      // R: sky emissivity by sqrt(direction.y)
         [NonSerialized] Texture2D m_SkyDiffuse;   // RG: in-band, broadband diffuse factor by N.y
@@ -151,6 +169,24 @@ namespace IMT.Thermal
         [NonSerialized] bool m_ClearSkyMissing;
         [NonSerialized] bool m_WarnedSunlight;
 
+        // Stored heat (item 5 step 2). The past samples, seconds ago: mixed 8, dense on a log scale to 3 h, then even
+        // to 24 h (Captures/history_options.py; decision log, item 5). Sample 0 is now.
+        static readonly double[] k_HistoryLags = { 0, 900, 3120, 10800, 25920, 41040, 56160, 71280 };
+        const int k_HistoryHours = 24;               // H is the mean over the last day, hourly
+        const double k_HistoryEmissivity = 0.95;     // in H's radiation part, one value for every group
+        const double k_Sigma = 5.670374419e-8;
+        static readonly int k_HistorySun = Shader.PropertyToID("_ThermalHistorySun");
+        static readonly int k_HistoryAir = Shader.PropertyToID("_ThermalHistoryAir");
+        static readonly int k_HistoryWeights = Shader.PropertyToID("_ThermalHistoryWeights");
+        // Fixed lengths: a global array keeps the length it was first set with.
+        [NonSerialized] readonly Vector4[] m_HistorySun = new Vector4[8];
+        [NonSerialized] readonly Vector4[] m_HistoryAir = new Vector4[8];
+        [NonSerialized] readonly Vector4[] m_HistoryWeightRows = new Vector4[2 * ThermalSurfaceGroups.HistoryGroups.Length];
+        [NonSerialized] readonly double[] m_DayAir = new double[k_HistoryHours];
+        [NonSerialized] readonly double[] m_DayWind = new double[k_HistoryHours];
+        [NonSerialized] bool m_HistoryMissing;
+        [NonSerialized] bool m_WarnedHistory;
+
         // simulatedUtc = m_ClockStart + (Time.timeAsDouble - m_Epoch) * m_ClockScale
         // Computed from the anchor rather than accumulated per frame, so the same elapsed time
         // always gives the same instant regardless of frame timing - D-008 depends on that.
@@ -181,6 +217,8 @@ namespace IMT.Thermal
             public double minK, maxK, dewPointK;           // the day's air extremes and dew point
             public double a, b, c;                         // Parton-Logan, hours
             public double linkeTurbidity;
+            public double windSpeed;                       // m/s at 10 m (item 6)
+            public bool windFromProfile;
         }
 
         /// <summary>The site profile driving the site, or null when the settings do.</summary>
@@ -237,8 +275,44 @@ namespace IMT.Thermal
         /// <summary>Clear-sky sunlight at the last update: direct normal, diffuse and global horizontal.</summary>
         public SolarIrradiance Sunlight { get; private set; }
 
+        /// <summary>
+        /// The air's radiance per sub-band at the last update, W/m²/sr, in ThermalMath.SubBandEdges' order: the LUT at
+        /// the air temperature, read as the shader's ThermalSubBandRadiance reads it. The same for every pixel, so
+        /// worked out once per frame here (item 10).
+        /// </summary>
+        public double[] AirSubBandRadiance { get; } = new double[4];
+
         /// <summary>True while the clear-sky functions are not written and the old 900 W/m2 stands in.</summary>
         public bool SunlightIsPlaceholder => m_ClearSkyMissing;
+
+        /// <summary>The atmosphere's band tables, or null.</summary>
+        public ThermalAtmosphere Atmosphere => m_Atmosphere;
+
+        /// <summary>The atmosphere's table for the shader, or null before the first push.</summary>
+        public ThermalAtmosphereTable AtmosphereTable => m_AtmosphereTable;
+
+        /// <summary>How long ago each stored-heat sample is, seconds; the first, 0, is now.</summary>
+        public static IReadOnlyList<double> HistoryLagSeconds => k_HistoryLags;
+
+        /// <summary>
+        /// Each stored-heat group's H at the last update, W/m²K, in <see cref="ThermalSurfaceGroups.HistoryGroups"/>'
+        /// order.
+        /// </summary>
+        public double[] HistoryConductance { get; } = new double[ThermalSurfaceGroups.HistoryGroups.Length];
+
+        /// <summary>Each stored-heat group's weights at the last update, one per sample of HistoryLagSeconds.</summary>
+        public double[][] HistoryWeightsOf { get; } = NewWeightRows();
+
+        /// <summary>True while ThermalMath.HistoryWeights is not written and every group weighs now alone.</summary>
+        public bool HistoryIsPlaceholder => m_HistoryMissing;
+
+        static double[][] NewWeightRows()
+        {
+            var rows = new double[ThermalSurfaceGroups.HistoryGroups.Length][];
+            for (int r = 0; r < rows.Length; r++)
+                rows[r] = new double[k_HistoryLags.Length];
+            return rows;
+        }
 
         void OnEnable()
         {
@@ -256,6 +330,10 @@ namespace IMT.Thermal
                 DestroyImmediate(m_Lut);
                 m_Lut = null;
             }
+            m_LutData = null;
+            m_LutRadiance = null;
+            m_AtmosphereTable?.Dispose();
+            m_AtmosphereTable = null;
             DestroyTable(ref m_SkyView);
             DestroyTable(ref m_SkyDiffuse);
             m_SkyViewData = m_SkyDiffuseData = null;
@@ -345,6 +423,7 @@ namespace IMT.Thermal
             SiteConditions site = ConditionsAt(utc);
             Site = site;
             UpdateAir(utc, site);
+            PushAtmosphere(utc, site);
 
             EnsureSky();
             if (m_SkyView != null && m_SkyDiffuse != null)
@@ -355,7 +434,10 @@ namespace IMT.Thermal
             }
 
             Shader.SetGlobalFloat(k_AirT, (float)AirTemperature);
-            Shader.SetGlobalFloat(k_Convective, m_ConvectiveCoefficient);
+            double[] air = AirSubBandRadiance;
+            SubBandRadiance(AirTemperature, air);
+            Shader.SetGlobalVector(k_AirRadiance, new Vector4((float)air[0], (float)air[1], (float)air[2], (float)air[3]));
+            Shader.SetGlobalFloat(k_WindSpeed, (float)site.windSpeed);
 
             SolarAngles sun = ThermalMath.Solar(site.latitude, site.longitude, utc);
             Sun = sun;
@@ -379,6 +461,8 @@ namespace IMT.Thermal
                 // the balance agree by construction rather than by care.
                 light.transform.rotation = Quaternion.LookRotation(-sunDirection);
             }
+
+            PushHistory(utc, site, sunDirection, sunlight);
         }
 
         /// <summary>
@@ -398,6 +482,8 @@ namespace IMT.Thermal
                         altitude = m_SiteProfile.Altitude,
                         minK = m.minK, maxK = m.maxK, dewPointK = m.dewPointK,
                         a = m.a, b = m.b, c = m.c, linkeTurbidity = m.linkeTurbidity,
+                        windSpeed = m_SiteProfile.HasWind ? m_SiteProfile.WindSpeed(utc) : m_WindSpeed,
+                        windFromProfile = m_SiteProfile.HasWind,
                     };
                 }
                 if (!m_WarnedProfile)
@@ -412,6 +498,7 @@ namespace IMT.Thermal
                 latitude = m_Latitude, longitude = m_Longitude, altitude = m_SiteAltitude,
                 minK = m_AirTemperatureMin, maxK = m_AirTemperatureMax, dewPointK = m_DewPoint,
                 a = m_AirCurveA, b = m_AirCurveB, c = m_AirCurveC, linkeTurbidity = m_LinkeTurbidity,
+                windSpeed = m_WindSpeed,
             };
         }
 
@@ -580,6 +667,141 @@ namespace IMT.Thermal
             return null;
         }
 
+        // ---------------------------------------------------------------------- stored heat (item 5 step 2)
+
+        /// <summary>
+        /// The past samples and, per group that stores heat, its H and weights (ThermalMath.HistoryWeights). All pure
+        /// functions of the instant, like everything the balance reads (D-008); sample 0 is exactly what this push
+        /// sent. While HistoryWeights is not written every group weighs now alone, which is the steady state.
+        /// </summary>
+        void PushHistory(DateTime utc, SiteConditions site, Vector3 sunDirection, SolarIrradiance sunlight)
+        {
+            for (int k = 0; k < k_HistoryLags.Length; k++)
+            {
+                Vector3 direction = sunDirection;
+                SolarIrradiance light = sunlight;
+                double air = AirTemperature, wind = site.windSpeed;
+                if (k > 0)
+                {
+                    DateTime past = utc.AddSeconds(-k_HistoryLags[k]);
+                    SiteConditions s = ConditionsAt(past);
+                    SolarAngles sun = ThermalMath.Solar(s.latitude, s.longitude, past);
+                    direction = SunDirection(sun, m_NorthRotation);
+                    light = ComputeSunlight(sun, past, s);
+                    air = AirAt(past, s);
+                    wind = s.windSpeed;
+                }
+                m_HistorySun[k] = new Vector4(direction.x, direction.y, direction.z, (float)light.directNormal);
+                m_HistoryAir[k] = new Vector4((float)air, (float)wind, (float)light.diffuseHorizontal,
+                                              (float)light.globalHorizontal);
+            }
+
+            // The air and wind over the last day, hourly, for H.
+            for (int i = 0; i < k_HistoryHours; i++)
+            {
+                if (i == 0)
+                {
+                    m_DayAir[0] = AirTemperature;
+                    m_DayWind[0] = site.windSpeed;
+                    continue;
+                }
+                DateTime past = utc.AddHours(-i);
+                SiteConditions s = ConditionsAt(past);
+                m_DayAir[i] = AirAt(past, s);
+                m_DayWind[i] = s.windSpeed;
+            }
+
+            ThermalSurfaceGroup[] groups = ThermalSurfaceGroups.HistoryGroups;
+            for (int r = 0; r < groups.Length; r++)
+            {
+                // H, the surface's linearised conductance to its surroundings: radiation and the wind's convection,
+                // averaged over the day the weights look back on (measured with the day's mean, item 5).
+                (float a, float b) = ThermalSurfaceGroups.Wind(groups[r]);
+                double h = 0;
+                for (int i = 0; i < k_HistoryHours; i++)
+                {
+                    double t = m_DayAir[i];
+                    h += 4 * k_HistoryEmissivity * k_Sigma * t * t * t + a * Math.Pow(m_DayWind[i], b);
+                }
+                h /= k_HistoryHours;
+                HistoryConductance[r] = h;
+
+                double[] w = HistoryWeightsOf[r];
+                Weigh(ThermalSurfaceGroups.Effusivity(groups[r]), h, w);
+                m_HistoryWeightRows[2 * r] = new Vector4((float)w[0], (float)w[1], (float)w[2], (float)w[3]);
+                m_HistoryWeightRows[2 * r + 1] = new Vector4((float)w[4], (float)w[5], (float)w[6], (float)w[7]);
+            }
+
+            Shader.SetGlobalVectorArray(k_HistorySun, m_HistorySun);
+            Shader.SetGlobalVectorArray(k_HistoryAir, m_HistoryAir);
+            Shader.SetGlobalVectorArray(k_HistoryWeights, m_HistoryWeightRows);
+        }
+
+        /// <summary>
+        /// The air at a past instant, without UpdateAir's state: the same function, or the same stand-in while it is
+        /// missing. A function that throws has been reported by UpdateAir; the current air stands in.
+        /// </summary>
+        double AirAt(DateTime utc, SiteConditions site)
+        {
+            if (m_AirModelMissing)
+                return k_FallbackAirTemperature;
+            try
+            {
+                return ThermalMath.AirTemperature(utc, site.latitude, site.longitude, site.minK, site.maxK,
+                                                  site.a, site.b, site.c);
+            }
+            catch (Exception)
+            {
+                return AirTemperature;
+            }
+        }
+
+        /// <summary>
+        /// One group's weights from ThermalMath.HistoryWeights, held to its contract: finite and summing to 1. Anything
+        /// else - not written yet, a throw, a bad sum - weighs now alone, the steady state, and is reported once.
+        /// </summary>
+        void Weigh(double effusivity, double conductance, double[] weights)
+        {
+            if (!m_HistoryMissing)
+            {
+                try
+                {
+                    ThermalMath.HistoryWeights(effusivity, conductance, k_HistoryLags, weights);
+                    double sum = 0;
+                    bool finite = true;
+                    foreach (double w in weights)
+                    {
+                        sum += w;
+                        finite &= !double.IsNaN(w) && !double.IsInfinity(w);
+                    }
+                    if (finite && Math.Abs(sum - 1.0) < 1e-6)
+                        return;
+                    WarnHistory($"ThermalMath.HistoryWeights gave weights summing to {sum}, not 1");
+                }
+                catch (NotImplementedException)
+                {
+                    // Tried once per domain reload: writing the function recompiles, which clears this.
+                    m_HistoryMissing = true;
+                    Debug.LogWarning("[Thermal] ThermalMath.HistoryWeights is not written yet, so masonry and ground " +
+                                     "weigh now alone: the steady state, as before (item 5 step 2)");
+                }
+                catch (Exception e)
+                {
+                    WarnHistory($"ThermalMath.HistoryWeights threw {e.GetType().Name} ({e.Message})");
+                }
+            }
+            Array.Clear(weights, 0, weights.Length);
+            weights[0] = 1.0;
+        }
+
+        void WarnHistory(string problem)
+        {
+            if (m_WarnedHistory)
+                return;
+            Debug.LogWarning($"[Thermal] {problem} - masonry and ground weigh now alone until it is fixed");
+            m_WarnedHistory = true;
+        }
+
         // ---------------------------------------------------------------------- LUT
 
         void EnsureLut()
@@ -587,30 +809,105 @@ namespace IMT.Thermal
             if (m_Lut != null)
                 return;
 
-            m_Lut = new Texture2D(k_LutSamples, 1, TextureFormat.RFloat, false)
+            m_Lut = new Texture2D(k_LutSamples, 1, TextureFormat.RGBAFloat, false)
             {
-                name = "ThermalLut",
+                name = "ThermalSubBandLut",
                 // Created by code in an [ExecuteAlways] component, so it exists in edit mode:
                 // without this it can be saved into the scene, it logs "leaked" warnings, and
                 // UnloadUnusedAssets can free it while still bound - a shader global is not a
                 // reference Unity tracks. The price is that OnDisable must destroy it.
                 hideFlags = HideFlags.HideAndDontSave,
-                filterMode = FilterMode.Bilinear,
+                // Read with Load and blended in the shader (ThermalSubBandRadiance), never filtered by the hardware.
+                filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp,
             };
 
-            // Same arithmetic, in the same order, as the table verified in D-005, so the LUT - and
-            // every cluster value downstream of it - is byte-identical to before.
-            var data = new float[k_LutSamples];
+            // The temperatures D-005 verified, each texel BandIntegration's samples split by sub-band: the four
+            // channels sum to the one-channel LUT before them within float32 rounding (8e-8 relative over 200-400 K,
+            // IMTNS/atmosphere/subband_check_ref.py; Thermal → Sub-band Check).
+            var data = new float[k_LutSamples * 4];
+            var subBands = new double[4];
             for (int i = 0; i < k_LutSamples; i++)
             {
                 double t = i / (double)(k_LutSamples - 1);
                 double T = k_LutLowK + t * (k_LutHighK - k_LutLowK);
-                data[i] = (float)ThermalMath.BandIntegration(T);
+                ThermalMath.SubBandIntegration(T, subBands);
+                for (int k = 0; k < 4; k++)
+                    data[i * 4 + k] = (float)subBands[k];
             }
 
             m_Lut.SetPixelData(data, 0);
             m_Lut.Apply(false, true);
+            m_LutData = data;
+            m_LutRadiance = (temperatureK, result) => ReadLut(data, temperatureK, result);
+        }
+
+        /// <summary>
+        /// The LUT at <paramref name="temperatureK"/> per sub-band, as the shader's ThermalSubBandRadiance reads it:
+        /// the two neighbouring entries blended linearly, clamped to the table's range. <paramref name="result"/> takes
+        /// four, in ThermalMath.SubBandEdges' order.
+        /// </summary>
+        public void SubBandRadiance(double temperatureK, double[] result)
+        {
+            if (m_LutData == null)
+            {
+                ThermalMath.SubBandIntegration(temperatureK, result);
+                return;
+            }
+            ReadLut(m_LutData, temperatureK, result);
+        }
+
+        static void ReadLut(float[] data, double temperatureK, double[] result)
+        {
+            double x = Math.Max(0.0, Math.Min(1.0, (temperatureK - k_LutLowK) / (k_LutHighK - k_LutLowK)))
+                     * (k_LutSamples - 1);
+            int i = Math.Min((int)Math.Floor(x), k_LutSamples - 2);
+            for (int k = 0; k < 4; k++)
+            {
+                float a = data[i * 4 + k], b = data[(i + 1) * 4 + k];
+                result[k] = a + (b - a) * (x - i);
+            }
+        }
+
+        // ---------------------------------------------------------------------- atmosphere
+
+        /// <summary>
+        /// The atmosphere's table (step 3): started off the main thread for the camera's height and the air now when
+        /// they have moved, taken when done, and bound for the shader every push.
+        /// </summary>
+        void PushAtmosphere(DateTime utc, SiteConditions site)
+        {
+            if (m_AtmosphereTable == null)
+                m_AtmosphereTable = new ThermalAtmosphereTable();
+            Camera camera = m_Camera != null ? m_Camera : Camera.main;
+            if (camera != null && m_LutRadiance != null)
+            {
+                var inputs = new ThermalAtmosphereTable.Inputs
+                {
+                    air = AtmosphereAirAt(utc, site),
+                    cameraHeightM = camera.transform.position.y,
+                    farM = camera.farClipPlane,
+                };
+                m_AtmosphereTable.Update(m_Atmosphere, inputs, m_LutRadiance);
+            }
+            m_AtmosphereTable.Push();
+        }
+
+        /// <summary>
+        /// The ground's air for the atmosphere's march at <paramref name="utc"/>: the air temperature of the last
+        /// update, the site's dew point and altitude, and ozone by the season, 25 ppb at the December solstice to 40
+        /// at the June one (the values IMTNS/atmosphere measured with), smooth between.
+        /// </summary>
+        public AtmosphereAir AtmosphereAirAt(DateTime utc, SiteConditions site)
+        {
+            double day = utc.DayOfYear - 1 + utc.TimeOfDay.TotalDays;
+            return new AtmosphereAir
+            {
+                airTemperatureK = AirTemperature,
+                dewPointK = site.dewPointK,
+                altitudeM = site.altitude,
+                ozone = 32.5e-9 + 7.5e-9 * Math.Cos(2 * Math.PI * (day - 171) / 365.25),
+            };
         }
 
         // ---------------------------------------------------------------------- sky tables

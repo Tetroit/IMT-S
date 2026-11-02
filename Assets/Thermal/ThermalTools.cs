@@ -412,12 +412,25 @@ namespace IMT.Thermal
                     stepTl = Math.Max(stepTl, Math.Abs(s.linkeTurbidity - prev.linkeTurbidity));
                     prev = s;
                 }
-                bool ok = anchor < 1e-9 && stepK < 0.05 && stepH < 0.01 && stepTl < 0.01;
+                // Item 6: the wind, if the profile has one - exact on the 15th at every whole hour, and minute by minute
+                // over the same two years never faster than its own table allows.
+                bool windOk = true;
+                string wind = "no wind (the environment's setting drives it)";
+                if (p.HasWind)
+                {
+                    var (windAnchor, windStep, windBound, windAt) = WindContinuity(p);
+                    windOk = windAnchor < 1e-9 && windStep <= windBound;
+                    wind = string.Format(CultureInfo.InvariantCulture,
+                        "wind on the 15th {0:0.0e+0}, largest 1-minute change {1:F5} m/s at {2:yyyy-MM-dd HH:mm} " +
+                        "(the table allows {3:F5})", windAnchor, windStep, windAt, windBound);
+                }
+
+                bool ok = anchor < 1e-9 && stepK < 0.05 && stepH < 0.01 && stepTl < 0.01 && windOk;
                 if (!ok) failed++;
                 string line = string.Format(CultureInfo.InvariantCulture,
                     "{0} ({1})   months on the 15th {2:0.0e+0}   largest hourly change: {3:F4} K at {4:yyyy-MM-dd HH:mm}, " +
-                    "{5:F5} h, turbidity {6:F5}   {7}",
-                    p.DisplayName, path, anchor, stepK, worstAt, stepH, stepTl, ok ? "ok" : "FAIL");
+                    "{5:F5} h, turbidity {6:F5}   {8}   {7}",
+                    p.DisplayName, path, anchor, stepK, worstAt, stepH, stepTl, ok ? "ok" : "FAIL", wind);
                 if (ok) Debug.Log("[Site] " + line);
                 else Debug.LogError("[Site] " + line);
             }
@@ -426,6 +439,61 @@ namespace IMT.Thermal
             else
                 Debug.LogError($"[Site] {failed} of {guids.Length} profiles FAILED");
         }
+
+        // BEGIN WindContinuity - also compiled, verbatim, by IMTNS/wind_profile_harness against broken blends.
+        /// <summary>
+        /// A profile's wind (item 6): on the 15th at each whole hour, the largest difference from the month's own
+        /// value there moved toward the next month's by the time since 00:00 (months blend from the 15th at 00:00,
+        /// as the air does); and, minute by minute over 2027-2028, the largest change, against the most its blending
+        /// can give - the table's steepest hour-to-hour change spread over an hour, plus its steepest month-to-month
+        /// change spread over the shortest month. A wind that jumps anywhere (at midnight, an hour, a month) exceeds
+        /// that bound.
+        /// </summary>
+        static (double anchor, double step, double bound, DateTime at) WindContinuity(ThermalSiteProfile p)
+        {
+            double anchor = 0;
+            for (int m = 1; m <= 12; m++)
+            {
+                var fifteenth = new DateTime(2027, m, 15, 0, 0, 0, DateTimeKind.Utc);
+                double monthSeconds = (fifteenth.AddMonths(1) - fifteenth).TotalSeconds;
+                int n = m % 12 + 1;
+                for (int h = 0; h < 24; h++)
+                {
+                    double w = h * 3600.0 / monthSeconds;
+                    double want = p.GetWind(m, h) + (p.GetWind(n, h) - p.GetWind(m, h)) * w;
+                    double got = p.WindSpeed(fifteenth.AddHours(h));
+                    anchor = Math.Max(anchor, double.IsNaN(got) ? double.PositiveInfinity : Math.Abs(got - want));
+                }
+            }
+
+            double perHour = 0, perMonth = 0;
+            for (int m = 1; m <= 12; m++)
+                for (int h = 0; h < 24; h++)
+                {
+                    perHour = Math.Max(perHour, Math.Abs(p.GetWind(m, (h + 1) % 24) - p.GetWind(m, h)));
+                    perMonth = Math.Max(perMonth, Math.Abs(p.GetWind(m % 12 + 1, h) - p.GetWind(m, h)));
+                }
+            double bound = (perHour + perMonth / (28 * 24.0)) / 60.0 * (1 + 1e-9) + 1e-12;
+
+            var start = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            int minutes = (int)(new DateTime(2029, 1, 1, 0, 0, 0, DateTimeKind.Utc) - start).TotalMinutes;
+            double step = 0, previous = p.WindSpeed(start);
+            DateTime at = start;
+            for (int i = 1; i <= minutes; i++)
+            {
+                DateTime t = start.AddMinutes(i);
+                double v = p.WindSpeed(t);
+                double change = double.IsNaN(v) || v < 0 ? double.PositiveInfinity : Math.Abs(v - previous);
+                if (change > step)
+                {
+                    step = change;
+                    at = t;
+                }
+                previous = v;
+            }
+            return (anchor, step, bound, at);
+        }
+        // END WindContinuity
 
         // D-010's MVP maps against values known to the texel. A property map of four columns - absorptivity
         // 230/255 or 77/255 by emissivity 250/255 or 26/255, exact in 8 bits - and a normal map of three rows,
@@ -467,13 +535,14 @@ namespace IMT.Thermal
             pi.textureCompression = TextureImporterCompression.Uncompressed;
             pi.mipmapEnabled = true;
             pi.wrapMode = TextureWrapMode.Clamp;
-            pi.filterMode = FilterMode.Bilinear;
+            pi.filterMode = FilterMode.Trilinear;   // bilinear steps between mip levels; the panel is magnified anyway
             pi.SaveAndReimport();
             var ni = (TextureImporter)AssetImporter.GetAtPath(normalsPath);
             ni.textureType = TextureImporterType.NormalMap;
             ni.textureCompression = TextureImporterCompression.Uncompressed;
             ni.mipmapEnabled = true;
             ni.wrapMode = TextureWrapMode.Clamp;
+            ni.filterMode = FilterMode.Trilinear;
             ni.SaveAndReimport();
 
             string materialPath = folder + "/MapTest.asset";
@@ -510,6 +579,223 @@ namespace IMT.Thermal
                 "Keep its rotation at 0 (it faces south), put it where the thermal camera sees it in full sun, " +
                 "clear Site Profile, set Start Utc to 2026-06-21T11:42:00Z and capture.",
                 panel.transform.position, mesh.normals[0], mesh.tangents[0], mesh.uv[0], mesh.uv[1]));
+        }
+
+        // The house tool's path - Graphics.DrawMeshInstanced with the thermal material in a property block -
+        // against the renderer path D-010 verified. A map test panel, plus ThermalInstancingTest drawing four
+        // instanced panels in a row with it: two copies of the map material beside it, which must reproduce its
+        // twelve cells, and two of a uniform material (absorptivity and emissivity 0.5) at the ends, the eastern
+        // one turned 30 degrees.
+        [MenuItem("Thermal/Create Instancing Test")]
+        public static void CreateInstancingTest()
+        {
+            CreateMapTestPanel();
+            GameObject panel = Selection.activeGameObject;
+
+            const string uniformPath = "Assets/Thermal/MapTest/InstancingTest_Uniform.asset";
+            var uniform = AssetDatabase.LoadAssetAtPath<ThermalMaterial>(uniformPath);
+            if (uniform == null)
+            {
+                uniform = ScriptableObject.CreateInstance<ThermalMaterial>();
+                AssetDatabase.CreateAsset(uniform, uniformPath);
+            }
+            uniform.m_SolarAbsorptivity = 0.5f;
+            uniform.m_Emissivity = 0.5f;
+            uniform.m_PropertyMap = null;
+            uniform.m_NormalMap = null;
+            EditorUtility.SetDirty(uniform);
+            AssetDatabase.SaveAssets();
+
+            panel.name = "Thermal Instancing Test";
+            var test = panel.AddComponent<ThermalInstancingTest>();
+            test.mapped = panel.GetComponent<ThermalObject>().material;
+            test.uniform = uniform;
+
+            Debug.Log("[Instancing] a row of five 2 m panels, 2.5 m apart, west to east: uniform, instanced map copy, " +
+                      "this panel's own renderer, instanced map copy, uniform turned 30 degrees. Frame all five in the " +
+                      "thermal camera (about 15 m south of the row), clear Site Profile, set Start Utc to " +
+                      "2026-06-21T11:42:00Z. Capture once with Enable GPU Instancing unticked on Assets/Thermal/" +
+                      "New Material.mat (the thermal override) - expected to fail - then once with it ticked.");
+        }
+
+        // Maps at a distance (Next, item 4): does a surface's mean radiance hold as coarser mips take over? Two 64 x 64
+        // maps in rows 8 texels tall, which from mip level 4 on average into one value: a normal map tilting the rows
+        // 20 degrees down and up in turn (G 84 and 172, mean 128, the flat encoding) and a property map alternating
+        // bare zinc (140, 51) with light paint (64, 235), mean (102, 143). Three materials wearing them, and a
+        // ThermalDistanceTest ladder 17 m in front of the thermal camera. Captures/distance_test.py has the predictions.
+        [MenuItem("Thermal/Create Distance Test")]
+        public static void CreateDistanceTest()
+        {
+            const string folder = "Assets/Thermal/MapTest";
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets/Thermal", "MapTest");
+
+            const int size = 64, row = 8;
+            var normals = new Color32[size * size];
+            var props = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                bool second = y / row % 2 == 1;
+                byte g = second ? (byte)172 : (byte)84;
+                double ny = g / 255.0 * 2 - 1;
+                byte b = (byte)Math.Round((Math.Sqrt(1 - ny * ny) + 1) / 2 * 255);
+                for (int x = 0; x < size; x++)
+                {
+                    normals[y * size + x] = new Color32(128, g, b, 255);
+                    props[y * size + x] = second ? new Color32(64, 235, 0, 255) : new Color32(140, 51, 0, 255);
+                }
+            }
+            string reliefPath = folder + "/DistanceTest_Relief.png", mixPath = folder + "/DistanceTest_Mix_Thermal.png";
+            WritePng(reliefPath, normals, size);
+            WritePng(mixPath, props, size);         // a *_Thermal map: ThermalPropertyMapImporter locks its import
+
+            // Trilinear and box-filtered like the property map; Unity's default, bilinear, would switch mip levels
+            // in steps rather than blend them. Repeat, since the rungs tile.
+            var ni = (TextureImporter)AssetImporter.GetAtPath(reliefPath);
+            ni.textureType = TextureImporterType.NormalMap;
+            ni.textureCompression = TextureImporterCompression.Uncompressed;
+            ni.mipmapEnabled = true;
+            ni.mipmapFilter = TextureImporterMipFilter.BoxFilter;
+            ni.wrapMode = TextureWrapMode.Repeat;
+            ni.filterMode = FilterMode.Trilinear;
+            ni.SaveAndReimport();
+
+            ThermalMaterial Fixture(string name)
+            {
+                string path = folder + "/" + name + ".asset";
+                var material = AssetDatabase.LoadAssetAtPath<ThermalMaterial>(path);
+                if (material == null)
+                {
+                    material = ScriptableObject.CreateInstance<ThermalMaterial>();
+                    AssetDatabase.CreateAsset(material, path);
+                }
+                material.m_PropertyMap = null;
+                material.m_NormalMap = null;
+                material.m_NormalStrength = 1f;
+                material.m_NormalMipBias = 0f;
+                material.m_Tiling = Vector2.one;
+                material.m_Offset = Vector2.zero;
+                return material;
+            }
+            ThermalMaterial relief = Fixture("DistanceTest_Relief"), mix = Fixture("DistanceTest_Mix"),
+                            averaged = Fixture("DistanceTest_Averaged");
+            relief.m_SolarAbsorptivity = 230 / 255f;    // the map test's darkest column
+            relief.m_Emissivity = 250 / 255f;
+            relief.m_NormalMap = AssetDatabase.LoadAssetAtPath<Texture2D>(reliefPath);
+            mix.m_PropertyMap = AssetDatabase.LoadAssetAtPath<Texture2D>(mixPath);
+            averaged.m_SolarAbsorptivity = 102 / 255f;  // the mix's two paints averaged, as its mips average them
+            averaged.m_Emissivity = 143 / 255f;
+            foreach (var material in new[] { relief, mix, averaged })
+                EditorUtility.SetDirty(material);
+            AssetDatabase.SaveAssets();
+
+            // The ladder 17 m north of the thermal camera, facing it. Head-on matters: the predictions are for a
+            // south-facing test, and a plane square to the view has one scale, so every rung one mip level.
+            const float distance = 17f;
+            var capture = UnityEngine.Object.FindAnyObjectByType<ThermalCapture>();
+            Camera camera = capture != null ? capture.GetComponent<Camera>() : null;
+            var warnings = new List<string>();
+            Vector2 backdrop = ThermalDistanceTest.BackdropSize(8);
+            var panel = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            panel.name = "Thermal Distance Test";
+            UnityEngine.Object.DestroyImmediate(panel.GetComponent<Collider>());
+            panel.transform.localScale = new Vector3(backdrop.x, backdrop.y, 1f);
+            if (camera != null)
+                panel.transform.position = camera.transform.position + Vector3.forward * distance;
+            else
+            {
+                SceneView view = SceneView.lastActiveSceneView;
+                panel.transform.position = view != null ? view.pivot : Vector3.zero;
+                warnings.Add("no Thermal Capture in the scene, so the test is at the Scene view's pivot: put the thermal " +
+                             "camera 17 m south of it, at its height");
+            }
+            var test = panel.AddComponent<ThermalDistanceTest>();
+            test.relief = relief;
+            test.mix = mix;
+            test.averaged = averaged;
+            Undo.RegisterCreatedObjectUndo(panel, "Create Distance Test");
+            Selection.activeGameObject = panel;
+
+            string scale = "";
+            if (camera != null)
+            {
+                if (Quaternion.Angle(camera.transform.rotation, Quaternion.identity) > 0.01f)
+                    warnings.Add("the thermal camera is turned: set its rotation to 0, 0, 0 so it sees the test head-on");
+
+                // Anything between the camera and the test: the pyramid from the eye to the backdrop's corners.
+                Vector3 eye = camera.transform.position, centre = panel.transform.position;
+                float hx = backdrop.x / 2, hy = backdrop.y / 2;
+                Vector3[] corners =
+                {
+                    centre + new Vector3(-hx, -hy, 0), centre + new Vector3(hx, -hy, 0),
+                    centre + new Vector3(hx, hy, 0), centre + new Vector3(-hx, hy, 0),
+                };
+                Vector3 inside = Vector3.Lerp(eye, centre, 0.5f);
+                var planes = new Plane[6];
+                for (int i = 0; i < 4; i++)
+                {
+                    planes[i] = new Plane(eye, corners[i], corners[(i + 1) % 4]);
+                    if (!planes[i].GetSide(inside))
+                        planes[i].Flip();
+                }
+                planes[4] = new Plane(Vector3.forward, eye);
+                planes[5] = new Plane(Vector3.back, centre - Vector3.forward * 0.05f);
+                var blocking = new List<string>();
+                foreach (var r in UnityEngine.Object.FindObjectsByType<Renderer>())
+                    if (r.gameObject != panel && r.enabled && r.gameObject.activeInHierarchy &&
+                        GeometryUtility.TestPlanesAABB(planes, r.bounds))
+                        blocking.Add(r.name);
+                if (blocking.Count > 0)
+                    warnings.Add("in the way, disable for the capture: " + string.Join(", ", blocking));
+
+                var settings = new SerializedObject(capture);
+                int height = settings.FindProperty("m_Height").intValue;
+                double pxPerMetre = height / 2.0 / Math.Tan(camera.fieldOfView * Math.PI / 360) /
+                                    (distance - ThermalDistanceTest.k_Standoff);
+                scale = string.Format(CultureInfo.InvariantCulture, "; with this camera, level {0:F2} + k",
+                                      Math.Log(64 / pxPerMetre, 2));
+            }
+
+            var environment = UnityEngine.Object.FindAnyObjectByType<ThermalEnvironment>();
+            if (environment != null)
+            {
+                var settings = new SerializedObject(environment);
+                if (settings.FindProperty("m_SiteProfile").objectReferenceValue != null)
+                    warnings.Add("clear Site Profile on ThermalEnvironment");
+                if (settings.FindProperty("m_StartUtc").stringValue != "2026-06-21T11:42:00Z")
+                    warnings.Add("set Start Utc to 2026-06-21T11:42:00Z");
+                if (settings.FindProperty("m_UseWallClock").boolValue || !settings.FindProperty("m_Paused").boolValue)
+                    warnings.Add("pause the clock (Paused on, Use Wall Clock off)");
+            }
+
+            Debug.Log("[Distance] a 12 x 3.25 m backdrop with no thermal material and two rows of eight 1 m rungs, tiled " +
+                      "1x to 128x: a normal-mapped relief above, bare metal and paint mixed below, and at the end of that " +
+                      "row a control painted with the mix's average. Rung k samples the mip level a panel tiled once " +
+                      "would at 2^k times the distance" + scale + ". Capture one frame at 2560 x 2048 in Play mode and " +
+                      "run Captures/distance_test.py on it.");
+            foreach (string warning in warnings)
+                Debug.LogWarning("[Distance] " + warning);
+        }
+
+        // Next, item 10: a static scene whose frames alternate between exact states. Puts a ThermalFlickerProbe on
+        // the thermal camera and says how to run it: untouched first, then a toggle at a time, so the log shows which
+        // change, if any, stops the alternation.
+        [MenuItem("Thermal/Add Flicker Probe")]
+        public static void AddFlickerProbe()
+        {
+            var capture = UnityEngine.Object.FindAnyObjectByType<ThermalCapture>();
+            if (capture == null)
+            {
+                Debug.LogError("[Flicker] no Thermal Capture in the scene");
+                return;
+            }
+            if (capture.GetComponent<ThermalFlickerProbe>() == null)
+                Undo.AddComponent<ThermalFlickerProbe>(capture.gameObject);
+            Selection.activeGameObject = capture.gameObject;
+            Debug.Log("[Flicker] probe on " + capture.name + ". Clock paused, Write Frames can stay off. Press Play and " +
+                      "leave it about 10 s untouched. Then, still playing: the sun light's Shadow Type to No Shadows for " +
+                      "about 10 s, back to Soft Shadows; then hide the Scene view for about 10 s (another tab in front " +
+                      "of it, or maximise the Game view). Stop, and paste every [Flicker] line.");
         }
 
         static void WritePng(string path, Color32[] pixels, int size)

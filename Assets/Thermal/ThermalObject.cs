@@ -10,8 +10,15 @@ namespace IMT.Thermal
         private MaterialPropertyBlock m_Block;
         private Renderer m_Renderer;
         
-        void OnValidate() { Push(); }
         void OnEnable()     { Push(); }
+
+        void OnValidate()
+        {
+#if UNITY_EDITOR
+            // Once the edit has settled: a push can bake a normal map, and OnValidate is no place to render or destroy.
+            UnityEditor.EditorApplication.delayCall += () => { if (this != null) Push(); };
+#endif
+        }
 
         public void Push()
         {
@@ -31,7 +38,7 @@ namespace IMT.Thermal
                 return;
             }
             m_Renderer.GetPropertyBlock(m_Block);
-            material.ApplyTo(m_Block);
+            material.WriteTo(m_Block);
             m_Renderer.SetPropertyBlock(m_Block);
         }
 

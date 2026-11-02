@@ -10,10 +10,20 @@ Shader "Thermal/Base"
         // renders exactly as before.
         [NoScaleOffset] _ThermalPropertyMap ("Property Map (R absorptivity, G emissivity, linear)", 2D) = "white" {}
         _ThermalPropertyMapOn ("Use Property Map", Float) = 0
-        [NoScaleOffset][Normal] _ThermalNormalMap ("Normal Map", 2D) = "bump" {}
-        _ThermalNormalStrength ("Normal Strength (0 = off)", Range(0,1)) = 0
+        // The thermal copy of a normal map (ThermalNormalBake): xyz as (n + 1) / 2, mips plain averages.
+        [NoScaleOffset] _ThermalNormalMap ("Normal Map (thermal copy)", 2D) = "bump" {}
+        _ThermalNormalStrength ("Normal Map On (its strength is baked in)", Range(0,1)) = 0
         _ThermalNormalMipBias ("Normal Mip Bias", Float) = 0
         _ThermalMapST ("Map Tiling (xy) and Offset (zw)", Vector) = (1, 1, 0, 0)
+        // The surface group's wind numbers (item 6), set per draw by ThermalMaterial. The defaults are an Object's,
+        // so anything drawn without a ThermalMaterial - the override's own values - counts as one.
+        _ThermalWindA ("Wind a (from the surface group)", Float) = 2.38
+        _ThermalWindB ("Wind b (from the surface group)", Float) = 0.89
+        // 1 for a thin object's back face (item 5), set by ThermalMaterial from the surface group; 0 by default.
+        _ThermalBackside ("Back side (thin objects)", Float) = 0
+        // The surface group's row in the stored heat's weights (item 5 step 2), set by ThermalMaterial; -1 for a group
+        // that stays steady state. 0, masonry's, by default, as for the wind numbers.
+        _ThermalHistoryRow ("Stored heat row (from the surface group)", Float) = 0
     }
 
     SubShader
@@ -33,12 +43,12 @@ Shader "Thermal/Base"
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
-            // Instanced draws (ProceduralBuildingDrawer's modules) keep their per-instance matrices under the
-            // override. Nothing thermal is per instance: the property block's values hold for the whole draw.
+            // Instanced draws - the house tool's modules - pass each instance's matrices in an instancing
+            // buffer, which only this variant reads. The override material needs GPU instancing on too.
             #pragma multi_compile_instancing
 
-            // Ahead of the structs, for the instancing macros. ThermalCommon includes it again, guarded.
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "ThermalSurfaceRadiance.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
             struct Attributes
             {
@@ -58,8 +68,6 @@ Shader "Thermal/Base"
                 float2 uv : TEXCOORD3;
             };
 
-            #include "ThermalCommon.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
             float _Temperature;
             float _Emissivity;
             float _SolarAbsorptivity;
@@ -72,11 +80,15 @@ Shader "Thermal/Base"
             float _ThermalNormalStrength;
             float _ThermalNormalMipBias;
             float4 _ThermalMapST;
+            float _ThermalWindA;
+            float _ThermalWindB;
+            float _ThermalBackside;
+            float _ThermalHistoryRow;
 
             Varyings vert(Attributes IN)
             {
                 Varyings OUT;
-                UNITY_SETUP_INSTANCE_ID(IN);
+                UNITY_SETUP_INSTANCE_ID(IN);    // the object matrices below become this instance's
                 OUT.positionCS = TransformObjectToHClip(IN.positionOS.xyz);
                 OUT.normalWS = TransformObjectToWorldNormal(IN.normalOS);
                 OUT.positionWS = TransformObjectToWorld(IN.positionOS.xyz);
@@ -95,12 +107,16 @@ Shader "Thermal/Base"
                 float3 T = IN.tangentWS.xyz - N * dot(N, IN.tangentWS.xyz);    // Gram-Schmidt onto the surface
                 if (_ThermalNormalStrength > 0 && dot(T, T) > 1e-12)
                 {
-                    float4 packedNormal = SAMPLE_TEXTURE2D_BIAS(_ThermalNormalMap, sampler_ThermalNormalMap,
-                                                                IN.uv, _ThermalNormalMipBias);
-                    float3 nTS = UnpackNormalScale(packedNormal, _ThermalNormalStrength);
+                    // ThermalMaterial's baked copy: its texels the unit normals URP's UnpackNormalScale gave, the
+                    // strength applied; its mips their plain averages, shorter than 1 where the normals covered
+                    // disagree. Kept that way - no z rebuilt, no normalise: the sun on the mean normal is the mean
+                    // sun on the normals, so a relief's radiance holds as coarser mips take over (D-010, maps at a
+                    // distance). The sky view factor and the sky's diffuse factor take the same mean normal.
+                    float3 nTS = SAMPLE_TEXTURE2D_BIAS(_ThermalNormalMap, sampler_ThermalNormalMap,
+                                                       IN.uv, _ThermalNormalMipBias).xyz * 2 - 1;
                     T = normalize(T);
                     float3 B = cross(N, T) * IN.tangentWS.w;
-                    N = normalize(nTS.x * T + nTS.y * B + nTS.z * N);
+                    N = nTS.x * T + nTS.y * B + nTS.z * N;
                 }
 
                 float emissivity = _Emissivity;
@@ -112,29 +128,19 @@ Shader "Thermal/Base"
                     emissivity = painted.g;
                 }
 
-                float S = MainLightRealtimeShadow(TransformWorldToShadowCoord(IN.positionWS));
-                float F = SkyViewFactor(N);
-
-                float2 skyD = SkyDiffuse(N.y);
-
-                ThermalEnvironment env = MakeEnvironment();
-                ThermalSurface surf;
-                surf.emissivity = emissivity;
-                surf.solarAbsorptivity = absorptivity;
-                surf.skyViewFactor = F;
-                surf.sunVisibility = S;
-                surf.skyDiffuse = skyD.x;
-                surf.skyDiffuseBroadband = skyD.y;
-                
-                EnergyBalance b = MakeBalance(N, surf, env);
-                float surfaceTemperature = SurfaceTemperature(b);
-
-                float surfaceRadiance = ThermalRadiance(surfaceTemperature);
-
-                float La = ThermalRadiance(env.airTemperature);
-                float reflected = (1 - F) * La + skyD.x * La;
-
-                return surfaceRadiance * surf.emissivity + (1 - surf.emissivity) * reflected;
+                // The rest is the sim's, shared with every shader that draws for the thermal camera
+                // (ThermalSurfaceRadiance.hlsl).
+                ThermalPixel p;
+                p.positionWS = IN.positionWS;
+                p.normalWS = N;
+                p.absorptivity = absorptivity;
+                p.emissivity = emissivity;
+                p.sunVisibility = MainLightRealtimeShadow(TransformWorldToShadowCoord(IN.positionWS));
+                p.windA = _ThermalWindA;
+                p.windB = _ThermalWindB;
+                p.hasBack = _ThermalBackside;
+                p.historyRow = _ThermalHistoryRow;
+                return ThermalRadianceAtCamera(p);
             }
             ENDHLSL
         }
