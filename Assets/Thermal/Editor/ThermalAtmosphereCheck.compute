@@ -5,6 +5,7 @@
 
 #pragma kernel Echo
 #pragma kernel Lookup
+#pragma kernel SkyReflected
 
 #include "../ThermalAtmosphere.hlsl"
 
@@ -34,4 +35,16 @@ void Lookup(uint3 id : SV_DispatchThreadID)
     ThermalAtmosphereAlong(p, tau, path);
     _TauOut[id.x] = tau;
     _PathOut[id.x] = path;
+}
+
+// The sky a surface reflects (step 5): SkyReflectedAt, the read ThermalSurfaceRadiance does, at given normals' world y.
+StructuredBuffer<float> _Normals;
+RWStructuredBuffer<float4> _SkyOut;
+
+[numthreads(64, 1, 1)]
+void SkyReflected(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Count)
+        return;
+    _SkyOut[id.x] = SkyReflectedAt(_Normals[id.x]);
 }

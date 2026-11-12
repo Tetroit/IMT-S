@@ -15,6 +15,11 @@ namespace IMT.Thermal
     /// <c>ContinuumFactor</c> at four temperatures, to 1e-12.</item>
     /// <item><c>ThermalMath.AirAt</c>: three cases at eight heights, two of them past the floor and the ceiling, to
     /// 1e-12 relative.</item>
+    /// <item>The sky a surface reflects (step 5): <c>ThermalGroundSky</c>'s layout and its CPU read (on coded entries);
+    /// <c>ThermalMath.MarchSky</c> in the four upper-air cases from 0 and 900 m at six elevations (1e-7 W/m²/sr);
+    /// <c>ThermalMath.SkyReflected</c> at eight normals on case 0's rows and on a sky of 1 (1e-9); a table built in
+    /// parallel against serially; the GPU's SkyReflectedAt against the CPU's (3e-5); and in a scene, the environment's
+    /// table against a fresh build of its air.</item>
     /// <item>The upper air (step 5): <c>ThermalUpperAir.Standard</c> at 36 points over four seasons, and
     /// <c>ThermalMath.AirAbove</c> in four cases (summer, winter, humid, and a mid-April blend) at twelve heights from
     /// under the ceiling to past the top, to 1e-12 relative, against path_ref.py's upper_air and air_above.</item>
@@ -43,6 +48,7 @@ namespace IMT.Thermal
         const double k_AirTolerance = 1e-12;     // relative
         const double k_TauTolerance = 1e-9;      // absolute
         const double k_PathTolerance = 1e-7;     // W/m²/sr
+        const double k_ReflectedTolerance = 1e-9;   // W/m²/sr: a sum over given rows, no march
 
         // From IMTNS/atmosphere/path_ref.py emit, 2026-11-03 (thermal-atmosphere/2: the tables to 65 hPa and 210 K,
         // H2O split into its lines' table and its continuum by D)
@@ -208,6 +214,87 @@ namespace IMT.Thermal
             (3, 47000.0, 271.3362593452881, 1.2430323708496156, 6.641566048067051e-06, 3.696873726530277e-06),
             (3, 50000.0, 272.64717032396015, 0.8573140038260932, 4.56950648882352e-06, 2.7596188830042223e-06),
             (3, 62000.0, 272.64717032396015, 0.8573140038260932, 4.56950648882352e-06, 2.7596188830042223e-06),
+        };
+        // From IMTNS/atmosphere/path_ref.py emit_sky, 2026-11-10 (step 5, the sky a surface reflects)
+        // ThermalGroundSky's layout: rows' sin(elevation), and entries' N.y
+        static readonly (int r, double sine)[] k_SkyRowSines = { (0, 0.0), (1, 0.000244140625), (32, 0.25), (63, 0.968994140625), (64, 1.0) };
+        static readonly (int i, double normalY)[] k_SkyEntries = { (0, -1.0), (1, -0.9921568627450981), (127, -0.0039215686274509665), (128, 0.0039215686274509665), (255, 1.0) };
+        // MarchSky: case (k_UpperAirs), height (m), sin(elevation); the sky per sub-band, W/m²/sr
+        static readonly (int air, double height, double sine, double[] sky)[] k_SkyRays =
+        {
+            (0, 0.0, 0.0, new double[] { 11.717734273827869, 20.596037065132823, 9.17758814723685, 11.577470409129202 }),
+            (0, 0.0, 0.00037, new double[] { 11.71707487778361, 20.590535347746563, 9.173653949462217, 11.572409692955533 }),
+            (0, 0.0, 0.0123, new double[] { 11.695233487511237, 20.37753596755622, 9.019395658927863, 11.363241616234175 }),
+            (0, 0.0, 0.2, new double[] { 10.766338018858976, 11.4005961239131, 5.330664129336338, 6.71348348472028 }),
+            (0, 0.0, 0.71, new double[] { 8.328576085630594, 4.913425226183963, 2.6335193825226946, 3.536639838717468 }),
+            (0, 0.0, 1.0, new double[] { 7.517700198734811, 3.781983089500023, 2.108237455202715, 2.9007393505642 }),
+            (0, 900.0, 0.0, new double[] { 10.867717726358382, 18.772363774408518, 8.229692607238253, 10.218739079579715 }),
+            (0, 900.0, 0.00037, new double[] { 10.866533516503193, 18.755791184516255, 8.22012472741296, 10.204883036364354 }),
+            (0, 900.0, 0.0123, new double[] { 10.824798532704838, 17.949512616634642, 7.837602127676263, 9.65224424822449 }),
+            (0, 900.0, 0.2, new double[] { 9.046534145457471, 6.6976786848752905, 3.9021598609776365, 4.556855929129129 }),
+            (0, 900.0, 0.71, new double[] { 6.60616771690392, 2.6374504824089886, 1.9167525813219926, 2.279024337436322 }),
+            (0, 900.0, 1.0, new double[] { 5.9025782573827446, 2.005695573738137, 1.5455830723678945, 1.8528259752180085 }),
+            (1, 0.0, 0.0, new double[] { 9.26205712435036, 14.546518461469983, 6.307429675936366, 7.564482722312866 }),
+            (1, 0.0, 0.00037, new double[] { 9.259274518675301, 14.482626420117981, 6.287273045100422, 7.5379806722871034 }),
+            (1, 0.0, 0.0123, new double[] { 9.137879769135433, 12.30112945150501, 5.659231691461426, 6.710858735495204 }),
+            (1, 0.0, 0.2, new double[] { 6.858384326713811, 3.104231627795673, 2.482596219047703, 2.6779512898433437 }),
+            (1, 0.0, 0.71, new double[] { 4.982239674447054, 1.1360020930645813, 1.264477480605905, 1.2750355759041463 }),
+            (1, 0.0, 1.0, new double[] { 4.459606801446635, 0.8483307962557133, 1.03715790752678, 1.0224972801721377 }),
+            (1, 900.0, 0.0, new double[] { 8.428113332223594, 10.906932818621396, 5.197645040823398, 5.994636352110696 }),
+            (1, 900.0, 0.00037, new double[] { 8.420678047204198, 10.812333550167748, 5.17502858240037, 5.963151451574999 }),
+            (1, 900.0, 0.0123, new double[] { 8.13875827980808, 8.2460012141368, 4.548721713184216, 5.0841931955858914 }),
+            (1, 900.0, 0.2, new double[] { 5.678958376404019, 1.7269851772036509, 2.015746733737292, 1.8238196382925298 }),
+            (1, 900.0, 0.71, new double[] { 4.042930879850386, 0.6083631071363247, 1.0725130034519934, 0.8345361942909927 }),
+            (1, 900.0, 1.0, new double[] { 3.5901067977051033, 0.44933923329086073, 0.8902156016999404, 0.6616965833012133 }),
+            (2, 0.0, 0.0, new double[] { 12.517075369056073, 22.24659832577018, 10.03819231078405, 12.805116612253233 }),
+            (2, 0.0, 0.00037, new double[] { 12.516854893460813, 22.24533312182672, 10.037182316074961, 12.803821496430537 }),
+            (2, 0.0, 0.0123, new double[] { 12.50969589715435, 22.203759012409314, 10.00374747398173, 12.760924544813824 }),
+            (2, 0.0, 0.2, new double[] { 12.385871347262569, 20.62698535797018, 8.72777192237625, 11.102248829842305 }),
+            (2, 0.0, 0.71, new double[] { 11.422043776794196, 13.425464776370537, 5.206115281675433, 7.0280921470575075 }),
+            (2, 0.0, 1.0, new double[] { 10.725106426758108, 11.009433328780867, 4.232419226195422, 5.8947104617267865 }),
+            (2, 900.0, 0.0, new double[] { 11.640432362951458, 20.452835926965626, 9.10971554260002, 11.481262724870273 }),
+            (2, 900.0, 0.00037, new double[] { 11.6400384496367, 20.450282090137613, 9.107764691325963, 11.47880717275417 }),
+            (2, 900.0, 0.0123, new double[] { 11.627169813222595, 20.36433899339528, 9.040966527622313, 11.393735445921479 }),
+            (2, 900.0, 0.2, new double[] { 11.252606621344146, 15.556787454648422, 6.44329801025519, 8.092939217581307 }),
+            (2, 900.0, 0.71, new double[] { 9.233693564850643, 7.716959362545071, 3.3034744672862377, 4.429445162713877 }),
+            (2, 900.0, 1.0, new double[] { 8.358553288582481, 6.033432762096353, 2.64022100720908, 3.6397638863478945 }),
+            (3, 0.0, 0.0, new double[] { 11.059317891001806, 19.032911636954722, 8.371154930026579, 10.413830670535237 }),
+            (3, 0.0, 0.00037, new double[] { 11.057958232278088, 19.00693531633013, 8.358592410415977, 10.396209188337117 }),
+            (3, 0.0, 0.0123, new double[] { 11.007619088591538, 17.81867871834263, 7.884937924633422, 9.736549683419831 }),
+            (3, 0.0, 0.2, new double[] { 9.084271958193526, 6.11679621170223, 3.81678466834999, 4.5405031778938705 }),
+            (3, 0.0, 0.71, new double[] { 6.73956429160552, 2.405599874487362, 1.867191448933991, 2.2788239411624303 }),
+            (3, 0.0, 1.0, new double[] { 6.063887275162473, 1.8314396343074966, 1.5045676928381035, 1.8545398152387078 }),
+            (3, 900.0, 0.0, new double[] { 10.218465003824042, 16.16009893441673, 7.213255693000323, 8.728935849285108 }),
+            (3, 900.0, 0.00037, new double[] { 10.215298305772679, 16.08513607892573, 7.191780172263452, 8.69787068371638 }),
+            (3, 900.0, 0.0123, new double[] { 10.075870567707783, 13.577121030433972, 6.523920320653215, 7.733510824857557 }),
+            (3, 900.0, 0.2, new double[] { 7.552524732434669, 3.4829420924000773, 2.9661732343259666, 3.102408239173754 }),
+            (3, 900.0, 0.71, new double[] { 5.458967428164188, 1.3163216874114474, 1.4825102899227551, 1.4966266345724792 }),
+            (3, 900.0, 1.0, new double[] { 4.874401208872259, 0.9922886192081452, 1.2062096828163882, 1.2056079622262905 }),
+        };
+        // SkyReflected: the rows it integrates (case 0's sky from the ground, 65 rows, [row * 4 + k]), and R per
+        // sub-band at N.y; then a sky of 1 everywhere
+        static readonly double[] k_SkyRows = { 11.717734273827869, 20.596037065132823, 9.17758814723685, 11.577470409129202, 11.71729907668208, 20.592410739817897, 9.174995696763542, 11.574137189239101, 11.715991476051867, 20.581428886308554, 9.167124484794835, 11.56397404887978, 11.71380352826238, 20.562745364345695, 9.153661604825242, 11.546436331493396, 11.710720685441158, 20.535656527088193, 9.134001631287001, 11.520469945980173, 11.706722989380834, 20.498850433259104, 9.107116871025683, 11.484349548393343, 11.701784357095988, 20.449960018053552, 9.071411493894843, 11.435528020530821, 11.695864612239106, 20.38498534612556, 9.024668721985448, 11.370605643792036, 11.688912859740135, 20.297725664461648, 8.964170699225336, 11.285907827303136, 11.680860143086763, 20.17988788422952, 8.887106864283524, 11.177831155089747, 11.671582349585673, 20.021925039993395, 8.791229671798524, 11.044184793853725, 11.660870893872495, 19.81493077344954, 8.675313463439315, 10.88411660027291, 11.648389635406563, 19.552242196744395, 8.53943421499178, 10.698801329439027, 11.63364607277102, 19.231176644290866, 8.384851290428994, 10.490702911251683, 11.616211758761986, 18.85351184663093, 8.213833429621063, 10.26377523627757, 11.59549206115607, 18.424398436597702, 8.028753931686431, 10.022086994212023, 11.57042255471848, 17.95166115698036, 7.833082735377049, 9.76965392464836, 11.540235868090786, 17.444521312679537, 7.629817385797636, 9.510259423155503, 11.504349620199985, 16.912078268196343, 7.421508112107288, 9.24714015765488, 11.462351556369315, 16.36447906482573, 7.210707647994286, 8.983934499705775, 11.413986675233915, 15.808224272346466, 6.9991260572551495, 8.722204473888285, 11.3592441525519, 15.252048214437847, 6.789336973790663, 8.464043062111214, 11.298227746203752, 14.70017424824557, 6.582099882434361, 8.210734545635235, 11.231334686093476, 14.157691882331209, 6.378005454723084, 7.963934904482542, 11.158896864081152, 13.628344739742369, 6.179161520194578, 7.723971370956627, 11.081312780855535, 13.113659951268412, 5.985268352023515, 7.490973796227927, 10.999235543158141, 12.61664502957631, 5.796963211717947, 7.2659791405018135, 10.913219374305912, 12.137832030730957, 5.614239307052395, 7.049076114097231, 10.823616455177298, 11.677440679048848, 5.43743900247419, 6.839809918417645, 10.731028371764632, 11.236351282747092, 5.267096745128886, 6.638242436387994, 10.636170229191082, 10.814976879789654, 5.103266534213421, 6.445060956005621, 10.539246363176872, 10.41173236735869, 4.945070605170603, 6.259294735271149, 10.440607784682836, 10.026463021733793, 4.792813845253251, 6.080571661386213, 10.34094048780669, 9.66027826373464, 4.6472474697849355, 5.909500000662372, 10.240452086826505, 9.310794736015069, 4.50748931426219, 5.745174460842175, 10.13935099861881, 8.97732144454836, 4.372631458360599, 5.587556105001429, 10.037819971972967, 8.659483446755292, 4.243080434107801, 5.436018628081732, 9.936524514347102, 8.357894278134102, 4.119435961413346, 5.291240436107634, 9.835242711220598, 8.070091733497337, 4.0011693678330325, 5.151790270803032, 9.734392696985317, 7.795570711853334, 3.886830771355939, 5.018162731770477, 9.633769001539921, 7.533750612434158, 3.777039426206327, 4.889605773438978, 9.53393454456059, 7.284676150934512, 3.671867648031435, 4.766480807652696, 9.434954880241424, 7.047702879919345, 3.571480840966241, 4.648326311922288, 9.336652966780397, 6.8210084568139555, 3.475000647234735, 4.534257243598503, 9.239201164150693, 6.604507453520223, 3.3818245680330654, 4.424863498486199, 9.14244615444063, 6.397706518345681, 3.2922459499911136, 4.319409023278191, 9.046981064467364, 6.200764190545866, 3.20639714698097, 4.218415111444183, 8.952726160607321, 6.013035708508102, 3.1243174639583957, 4.121343974528245, 8.859262442650989, 5.832985104384406, 3.045451022756606, 4.027238519707456, 8.767098736760726, 5.6604858896987365, 2.9690774570699876, 3.9368484770761216, 8.675643505556652, 5.4954177849292885, 2.895658860274252, 3.8495793018513185, 8.585317012263914, 5.337315936677246, 2.8247685890809136, 3.7653943632932854, 8.496651404041828, 5.186814039894539, 2.756963063405708, 3.6849172541200286, 8.40900107164541, 5.042351111619853, 2.6918388888055222, 3.606960633941198, 8.322346107860586, 4.903520562134151, 2.629015449786182, 3.531248381354037, 8.236997725575828, 4.770052434651449, 2.568170532239067, 3.4583359884430385, 8.152396206531058, 4.642002979540251, 2.509597059299411, 3.3877801923974693, 8.068876711746608, 4.518894282180117, 2.452792465771978, 3.3194765884865345, 7.986930877213413, 4.401287772277192, 2.3983366768337766, 3.2540402066841003, 7.906232029450393, 4.288447178622576, 2.3459061947906577, 3.190727610472567, 7.82644974136595, 4.179521196807058, 2.2952252382579204, 3.1290550633858434, 7.74787164243286, 4.074490785135772, 2.2461127813097264, 3.069173719893697, 7.6702169757468335, 3.97337308438585, 2.198652045655382, 3.0113492965594273, 7.593417811100597, 3.8758974658548633, 2.1528359053299364, 2.9552022933466113, 7.517700198734811, 3.781983089500023, 2.108237455202715, 2.9007393505642 };
+        static readonly (double normalY, double[] r)[] k_SkyReflected =
+        {
+            (-1.0, new double[] { 0.0, 0.0, 0.0, 0.0 }),
+            (-0.75, new double[] { 1.3427895956630722, 1.6081840273691927, 0.7365368296605762, 0.9290254849326822 }),
+            (-0.3, new double[] { 3.504766564265793, 3.5297701882842145, 1.668224112080472, 2.1283755378157405 }),
+            (0.0, new double[] { 4.8319035197886935, 4.496936321179233, 2.158461602081076, 2.7714498156265908 }),
+            (0.2, new double[] { 5.678527092607791, 5.029451035094805, 2.438598378550278, 3.1446234577300505 }),
+            (0.5, new double[] { 6.8771068482757505, 5.642574036794988, 2.7809420781943586, 3.6111779579110257 }),
+            (0.97, new double[] { 8.524998105879261, 5.857536594618626, 3.0115986861230337, 3.976780751353191 }),
+            (1.0, new double[] { 8.610983825119563, 5.768007311297501, 2.9850725525766824, 3.949908680941477 }),
+        };
+        static readonly (double normalY, double[] r)[] k_SkyReflectedUniform =
+        {
+            (-1.0, new double[] { 0.0, 0.0, 0.0, 0.0 }),
+            (-0.75, new double[] { 0.12500208826598638, 0.12500208826598638, 0.12500208826598638, 0.12500208826598638 }),
+            (-0.3, new double[] { 0.3500432768035346, 0.3500432768035346, 0.3500432768035346, 0.3500432768035346 }),
+            (0.0, new double[] { 0.49959428232554615, 0.49959428232554615, 0.49959428232554615, 0.49959428232554615 }),
+            (0.2, new double[] { 0.599952376858137, 0.599952376858137, 0.599952376858137, 0.599952376858137 }),
+            (0.5, new double[] { 0.7499995611184861, 0.7499995611184861, 0.7499995611184861, 0.7499995611184861 }),
+            (0.97, new double[] { 0.9849998020298473, 0.9849998020298473, 0.9849998020298473, 0.9849998020298473 }),
+            (1.0, new double[] { 1.0, 1.0, 1.0, 1.0 }),
         };
         // MarchRay: the ranges every ray is marched over, and those kept here
         static readonly double[] k_Ranges = { 0.0, 0.5, 3.0, 20.0, 150.0, 900.0, 2600.0, 8300.0, 26100.0, 39700.0 };
@@ -637,15 +724,134 @@ namespace IMT.Thermal
                     differ, problem == null ? "" : "; " + problem, Ok(ok)));
             }
 
+            // The sky a surface reflects (step 5): ThermalGroundSky's layout and its CPU read, then ThermalMath.MarchSky
+            // and SkyReflected, then the whole table
+            double skyLayout = 0;
+            foreach (var (r, sine) in k_SkyRowSines)
+                skyLayout = Worse(skyLayout, Math.Abs(ThermalGroundSky.RowSine(r) - sine));
+            foreach (var (i, normalY) in k_SkyEntries)
+                skyLayout = Worse(skyLayout, Math.Abs(ThermalGroundSky.EntryNormalY(i) - normalY));
+            bool skyLayoutOk = skyLayout <= 1e-15;
+            report(skyLayoutOk, "the ground's sky's rows and the reflection table's entries against the reference's: " +
+                                $"off by {E(skyLayout)}   {Ok(skyLayoutOk)}");
+
+            // On a table whose entries encode their index and channel the read is 0.25 k + x / 256 everywhere, x the
+            // entry position N.y falls on, clamped to the ends: a read that misplaces an entry, a weight or a channel is
+            // off by 1/256 or more.
+            float[] codedSky = CodedSky();
+            var r4 = new double[4];
+            double skyRead = 0;
+            for (int j = 0; j <= 4000; j++)
+            {
+                double normalY = -1.2 + 2.4 * j / 4000;
+                ThermalGroundSky.Lookup(codedSky, normalY, r4);
+                double x = Math.Max(0, Math.Min(ThermalGroundSky.Entries - 1,
+                                                (normalY + 1) * 0.5 * (ThermalGroundSky.Entries - 1)));
+                for (int k = 0; k < 4; k++)
+                    skyRead = Worse(skyRead, Math.Abs(r4[k] - (0.25 * k + x / 256)));
+            }
+            bool skyReadOk = skyRead <= 1e-9;
+            report(skyReadOk, "the CPU's read of the reflection table, 4001 N.y from -1.2 to 1.2: off the linear blend " +
+                              $"by {E(skyRead)}   {Ok(skyReadOk)}");
+
+            double worstSky = 0;
+            bool skyMissing = false;
+            var skyGot = new double[4];
+            for (int a = 0; a < k_UpperAirs.Length && !skyMissing; a++)
+            {
+                double off = 0;
+                int rays = 0;
+                string at = "";
+                try
+                {
+                    foreach (var (air, height, sine, sky) in k_SkyRays)
+                    {
+                        if (air != a)
+                            continue;
+                        rays++;
+                        ThermalMath.MarchSky(atmosphere, k_UpperAirs[a], height, sine, ThermalMath.SubBandIntegration,
+                                             skyGot);
+                        for (int k = 0; k < 4; k++)
+                        {
+                            double d = Math.Abs(skyGot[k] - sky[k]);
+                            if (!(d <= off))
+                                at = string.Format(CultureInfo.InvariantCulture,
+                                    " (worst from {0} m at sin {1}, sub-band {2}: {3:G9} against {4:G9})", height, sine,
+                                    k, skyGot[k], sky[k]);
+                            off = Worse(off, d);
+                        }
+                    }
+                }
+                catch (NotImplementedException)
+                {
+                    skyMissing = true;
+                    break;
+                }
+                worstSky = Math.Max(worstSky, off);
+                bool ok = off <= k_PathTolerance;
+                report(ok, $"MarchSky, case {a} (summer {k_UpperAirs[a].summer:0.###}), {rays} rays from 0 and 900 m: " +
+                           $"off by {E(off)} W/m²/sr{(ok ? "" : at)}   {Ok(ok)}");
+            }
+            if (skyMissing)
+                report(false, "ThermalMath.MarchSky (or AirAbove, which it calls) is not written yet   FAIL");
+
+            double worstReflected = 0;
+            bool reflectedMissing = false;
+            try
+            {
+                var ones = new double[ThermalGroundSky.Rows * 4];
+                for (int i = 0; i < ones.Length; i++)
+                    ones[i] = 1;
+                foreach (var (rows, list) in new[] { (k_SkyRows, k_SkyReflected), (ones, k_SkyReflectedUniform) })
+                    foreach (var (normalY, r) in list)
+                    {
+                        ThermalMath.SkyReflected(rows, normalY, r4);
+                        for (int k = 0; k < 4; k++)
+                            worstReflected = Worse(worstReflected, Math.Abs(r4[k] - r[k]));
+                    }
+                bool ok = worstReflected <= k_ReflectedTolerance;
+                report(ok, $"SkyReflected, {k_SkyReflected.Length} normals on case 0's sky from the ground and on a sky " +
+                           $"of 1: off by {E(worstReflected)} W/m²/sr   {Ok(ok)}");
+            }
+            catch (NotImplementedException)
+            {
+                reflectedMissing = true;
+                report(false, "ThermalMath.SkyReflected is not written yet   FAIL");
+            }
+
+            if (!skyMissing && !reflectedMissing)
+            {
+                var rowsA = new double[ThermalGroundSky.Rows * 4];
+                var rowsB = new double[ThermalGroundSky.Rows * 4];
+                float[] tableA = new float[ThermalGroundSky.Entries * 4], tableB = new float[ThermalGroundSky.Entries * 4];
+                ThermalGroundSky.Build(atmosphere, k_UpperAirs[0], ThermalMath.SubBandIntegration, rowsA, tableA, false);
+                ThermalGroundSky.Build(atmosphere, k_UpperAirs[0], ThermalMath.SubBandIntegration, rowsB, tableB, true);
+                int differ = 0;
+                for (int i = 0; i < rowsA.Length; i++)
+                    if (BitConverter.DoubleToInt64Bits(rowsA[i]) != BitConverter.DoubleToInt64Bits(rowsB[i]))
+                        differ++;
+                for (int i = 0; i < tableA.Length; i++)
+                    if (BitConverter.SingleToInt32Bits(tableA[i]) != BitConverter.SingleToInt32Bits(tableB[i]))
+                        differ++;
+                string problem = ThermalGroundSky.Problem(rowsA, tableA);
+                bool ok = differ == 0 && problem == null;
+                report(ok, string.Format(CultureInfo.InvariantCulture,
+                    "a reflection table built in parallel against one built serially: {0} values differ{1}   {2}",
+                    differ, problem == null ? "" : "; " + problem, Ok(ok)));
+            }
+
             var notWritten = new List<string>();
             if (airMissing) notWritten.Add("AirAt");
             if (aboveMissing) notWritten.Add("AirAbove");
             if (marchMissing) notWritten.Add("MarchRay");
+            if (skyMissing) notWritten.Add("MarchSky");
+            if (reflectedMissing) notWritten.Add("SkyReflected");
             string missing = notWritten.Count == 0 ? "" : $" ({string.Join(", ", notWritten)} not written yet)";
             return string.Format(CultureInfo.InvariantCulture,
                 "short paths {0}; the continuum {1}; AirAt {2} relative; the upper air's standard {3}, AirAbove {4} " +
-                "relative; MarchRay τ {5}, L_path {6} W/m²/sr{7}", E(worstShort), E(worstContinuum), E(worstAir),
-                E(worstStandard), E(worstAbove), E(worstTau), E(worstPath), missing);
+                "relative; MarchRay τ {5}, L_path {6} W/m²/sr; MarchSky {7}, SkyReflected {8} W/m²/sr{9}",
+                E(worstShort), E(worstContinuum), E(worstAir), E(worstStandard), E(worstAbove), E(worstTau),
+                E(worstPath), E(worstSky), E(worstReflected), missing);
         }
 
         // The live environment's table: what is in its textures against a fresh build of what it says it was built for.
@@ -663,6 +869,7 @@ namespace IMT.Thermal
                 Debug.LogWarning("[Atmosphere] the ThermalEnvironment has no atmosphere set: its table is not checked");
                 return;
             }
+            RunSceneSky(environment, report);
             if (!table.HasTable)
             {
                 Debug.LogWarning("[Atmosphere] the ThermalEnvironment has not taken a table yet" +
@@ -695,6 +902,42 @@ namespace IMT.Thermal
                                     "and {1:F0} ms with the directions in parallel", serial, parallel));
         }
 
+        // The live environment's reflection table (step 5): its texture against a fresh build of the air it says it was
+        // built for.
+        static void RunSceneSky(ThermalEnvironment environment, Action<bool, string> report)
+        {
+            ThermalGroundSky sky = environment.GroundSky;
+            if (sky == null || !sky.HasTable)
+            {
+                Debug.LogWarning("[Atmosphere] the ThermalEnvironment has not taken a reflection table yet" +
+                                 (sky != null && sky.IsPlaceholder ? " (MarchSky or SkyReflected not written)" : "") +
+                                 ": it is not checked");
+                return;
+            }
+            AtmosphereAir air = sky.BuiltAir;
+            var rows = new double[ThermalGroundSky.Rows * 4];
+            var table = new float[ThermalGroundSky.Entries * 4];
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            ThermalGroundSky.Build(environment.Atmosphere, air, environment.SubBandRadiance, rows, table, false);
+            double serial = clock.Elapsed.TotalMilliseconds;
+            clock.Restart();
+            ThermalGroundSky.Build(environment.Atmosphere, air, environment.SubBandRadiance, new double[rows.Length],
+                                   new float[table.Length], true);
+            double parallel = clock.Elapsed.TotalMilliseconds;
+            var texture = sky.Table.GetPixelData<float>(0);
+            int differ = 0;
+            for (int i = 0; i < table.Length; i++)
+                if (BitConverter.SingleToInt32Bits(table[i]) != BitConverter.SingleToInt32Bits(texture[i]))
+                    differ++;
+            bool ok = differ == 0;
+            report(ok, string.Format(CultureInfo.InvariantCulture,
+                "the scene's reflection table (air {0:F3} K, dew point {1:F3} K, ozone {2:F1} ppb, summer {3:F3}) against " +
+                "a fresh build: {4} values differ   {5}", air.airTemperatureK, air.dewPointK, air.ozone * 1e9, air.summer,
+                differ, Ok(ok)));
+            Debug.Log(string.Format(CultureInfo.InvariantCulture, "[Atmosphere] building the reflection table here took " +
+                                    "{0:F0} ms serially and {1:F0} ms with the rows in parallel", serial, parallel));
+        }
+
         // Entries that encode where they are, exact in float: τ 0.25 k + c / 256 + r / 128, L 3 − 0.25 k + c / 128 − r / 64.
         // A read that swaps the rows and columns, flips the rows, mixes the channels or misplaces a weight is off by a
         // whole 1/256 or more.
@@ -710,6 +953,16 @@ namespace IMT.Thermal
 
         static double CodedValue(bool tau, double row, double column, int k) =>
             tau ? 0.25 * k + column / 256 + row / 128 : 3 - 0.25 * k + column / 128 - row / 64;
+
+        // The reflection table's coded entries, exact in float: 0.25 k + i / 256.
+        static float[] CodedSky()
+        {
+            var a = new float[ThermalGroundSky.Entries * 4];
+            for (int i = 0; i < ThermalGroundSky.Entries; i++)
+                for (int k = 0; k < 4; k++)
+                    a[i * 4 + k] = (float)(0.25 * k + i / 256.0);
+            return a;
+        }
 
         // The GPU's read (ThermalAtmosphere.hlsl, as Thermal/Base runs it) against the CPU's, at points from straight
         // down to straight up, from the camera out past the last range.
@@ -770,6 +1023,21 @@ namespace IMT.Thermal
 
             CompareGpu(shader, input, points, Coded(true), Coded(false), 40000,
                        "a table whose entries encode their row, column and channel", report);
+
+            // The reflection table's read (step 5), on coded entries and on a table built for case 0
+            CompareSkyGpu(shader, CodedSky(), "a reflection table whose entries encode their index and channel", report);
+            var skyRows = new double[ThermalGroundSky.Rows * 4];
+            var skyTable = new float[ThermalGroundSky.Entries * 4];
+            try
+            {
+                ThermalGroundSky.Build(atmosphere, k_UpperAirs[0], ThermalMath.SubBandIntegration, skyRows, skyTable, true);
+                CompareSkyGpu(shader, skyTable, "the reflection table built for case 0", report);
+            }
+            catch (NotImplementedException)
+            {
+                Debug.LogWarning("[Atmosphere] MarchSky or SkyReflected is not written yet: the GPU's read of a built " +
+                                 "reflection table is not checked");
+            }
 
             var inputs = new ThermalAtmosphereTable.Inputs { air = k_Airs[0], cameraHeightM = 900, farM = 40000 };
             int size = ThermalAtmosphereTable.Directions * ThermalAtmosphereTable.Ranges * 4;
@@ -844,6 +1112,74 @@ namespace IMT.Thermal
             report(ok, string.Format(CultureInfo.InvariantCulture,
                 "the GPU's read against the CPU's, {0}, {1} points: τ off by {2}, L_path by {3} W/m²/sr{4}   {5}", label,
                 count, E(offTau), E(offPath), ok ? "" : at, Ok(ok)));
+        }
+
+        const double k_GpuSkyTolerance = 3e-5;   // W/m²/sr: the GPU's float entry position
+
+        // The GPU's SkyReflectedAt against ThermalGroundSky.Lookup at N.y from -1.2 to 1.2: 401 even, then 2000 at
+        // random, half of them near -1, 0 and 1.
+        static void CompareSkyGpu(ComputeShader shader, float[] table, string label, Action<bool, string> report)
+        {
+            var normals = new List<float>();
+            for (int j = 0; j <= 400; j++)
+                normals.Add((float)(-1.2 + 2.4 * j / 400));
+            var random = new System.Random(20261110);
+            for (int j = 0; j < 2000; j++)
+            {
+                double u = 2 * random.NextDouble() - 1;
+                normals.Add(j % 2 == 0 ? (float)(1.1 * u) : (float)((j % 3 - 1) + 0.01 * u));
+            }
+            int count = normals.Count;
+            var texture = new Texture2D(ThermalGroundSky.Entries, 1, TextureFormat.RGBAFloat, false, true)
+            {
+                hideFlags = HideFlags.HideAndDontSave,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+            };
+            texture.SetPixelData(table, 0);
+            texture.Apply(false, false);
+            var got = new Vector4[count];
+            try
+            {
+                int kernel = shader.FindKernel("SkyReflected");
+                using var input = new ComputeBuffer(count, sizeof(float));
+                using var output = new ComputeBuffer(count, 4 * sizeof(float));
+                input.SetData(normals);
+                var nan = new Vector4[count];
+                for (int i = 0; i < count; i++)
+                    nan[i] = new Vector4(float.NaN, float.NaN, float.NaN, float.NaN);
+                output.SetData(nan);
+                shader.SetBuffer(kernel, "_Normals", input);
+                shader.SetBuffer(kernel, "_SkyOut", output);
+                shader.SetTexture(kernel, ThermalGroundSky.TableName, texture);
+                shader.SetVector(ThermalGroundSky.ParamsName, new Vector4(ThermalGroundSky.Entries, 0, 0, 0));
+                shader.SetInt("_Count", count);
+                shader.Dispatch(kernel, (count + 63) / 64, 1, 1);
+                output.GetData(got);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(texture);
+            }
+            var cpu = new double[4];
+            double off = 0;
+            string at = "";
+            for (int i = 0; i < count; i++)
+            {
+                ThermalGroundSky.Lookup(table, normals[i], cpu);
+                for (int k = 0; k < 4; k++)
+                {
+                    double d = Math.Abs(got[i][k] - cpu[k]);
+                    if (!(d <= off))
+                        at = string.Format(CultureInfo.InvariantCulture,
+                            " (worst at N.y {0:G7}, sub-band {1}: GPU {2:G7}, CPU {3:G7})", normals[i], k, got[i][k], cpu[k]);
+                    off = Worse(off, d);
+                }
+            }
+            bool ok = off <= k_GpuSkyTolerance;
+            report(ok, string.Format(CultureInfo.InvariantCulture,
+                "the GPU's read of the reflection table against the CPU's, {0}, {1} normals: off by {2} W/m²/sr{3}   {4}",
+                label, count, E(off), ok ? "" : at, Ok(ok)));
         }
 
         static Texture2D NewTable(float[] data)
