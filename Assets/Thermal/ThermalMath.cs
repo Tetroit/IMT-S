@@ -571,7 +571,270 @@ namespace IMT.Thermal
         public static void AirAbove(AtmosphereAir air, double heightM, out double temperatureK, out double pressureHPa,
             out double vapourHPa, out double ozone)
         {
-            throw new NotImplementedException();
+            var z = Math.Clamp(heightM, AtmosphereCeiling, AtmosphereTop);
+            var km = (air.altitudeM + z) / 1000;
+            var km3 = (air.altitudeM + AtmosphereCeiling) / 1000;
+            AirAt(air, AtmosphereCeiling, out double T3, out double p3, out double e3);
+            ThermalUpperAir.Standard(air.summer, km,  out double Ts,  out double ps,  out double xs,  out double os);
+            ThermalUpperAir.Standard(air.summer, km3, out double Ts3, out double ps3, out double xs3, out _);
+            var trop = ThermalUpperAir.TropopauseKm(air.summer);
+            var w = Math.Clamp((trop - km) / (trop - km3), 0, 1);
+            temperatureK = Ts + (T3 - Ts3) * w;
+            pressureHPa = p3 * ps / ps3;
+            vapourHPa = (xs * Math.Pow(e3 / p3 / xs3, w)) * pressureHPa;
+            ozone = os;
+        }
+
+        // The march to the top (step 5, decided 2026-11-10): the earth's radius, and above the ceiling one step per
+        // layer, 1 km thick to 25 km and 2.5 km to the top (m above the ground).
+        public const double EarthRadius = 6371000; // m
+        public static readonly double[] SkyLayers =
+        {
+            3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000, 13000, 14000, 15000, 16000, 17000, 18000,
+            19000, 20000, 21000, 22000, 23000, 24000, 25000, 27500, 30000, 32500, 35000, 37500, 40000, 42500, 45000,
+            47500, 50000,
+        };
+
+        /// <summary>
+        /// The atmosphere, step 5: the sky arriving at <paramref name="heightM"/> above the ground (0 to
+        /// <see cref="AtmosphereCeiling"/>) from <paramref name="sinElevation"/> (≥ 0), per sub-band, into
+        /// <paramref name="sky"/> (four, ThermalMath.SubBandEdges' order, W/m²/sr): the air's radiance along the ray
+        /// to <see cref="AtmosphereTop"/>, space beyond it at 0 K.
+        /// <list type="bullet">
+        /// <item>A curved earth, radius <see cref="EarthRadius"/>, no refraction. With r0 = R + heightM and
+        /// μ = sinElevation, the height at distance s along the ray is z(s) = √(r0² + s² + 2 r0 s μ) − R, and height z
+        /// is reached at s(z) = −r0 μ + √((R + z)² − r0² (1 − μ²)).</item>
+        /// <item>The steps. To the ceiling: s3 = s(<see cref="AtmosphereCeiling"/>), k = max(1, ceil((ceiling −
+        /// heightM) / <see cref="AtmosphereStepHeight"/>), ceil(s3 / <see cref="AtmosphereStepLength"/>)) equal steps
+        /// in s, step j from z(s3 j / k) to z(s3 (j + 1) / k). Above it one step per layer of <see cref="SkyLayers"/>,
+        /// from its lower boundary to its upper, s(upper) − s(lower) long.</item>
+        /// <item>Each step's air at its middle height, (z_near + z_far) / 2: <see cref="AirAt"/> with
+        /// <c>air.ozone</c> to the ceiling, <see cref="AirAbove"/> (and its ozone) above it. Amounts as
+        /// <see cref="MarchRay"/>: u = x n_air l, n_air = p / (k_B T) per cm³, l the step's length in cm.</item>
+        /// <item>Curtis-Godson from the observer, running sums of u, u p and u T: the air column for CO2, N2O and CH4
+        /// (425e-6, 335e-9, 1.95e-6, all the way up); ozone's own (its ratio changes above 3 km); H2O's lines
+        /// ("H2O lines"); and the continuum's D = Σ f(T) e u (f = ContinuumFactor(T), e in atm). After each step
+        /// τ(through) is the five gases' Transmission(gas, Σu, Σup / Σu, ΣuT / Σu, 0) multiplied, times
+        /// ContinuumTransmission(D).</item>
+        /// <item>The step's own radiance as MarchRay's, B linear in its depth, B0 and B1 the sub-band radiance
+        /// (<paramref name="subBandRadiance"/>) at the temperatures of its near and far end (AirAt or AirAbove there).
+        /// The sky is their sum. One difference: t = τ(through) / τ(above) is not clipped at 1. Going up into the
+        /// stratosphere Curtis-Godson can let τ rise from one step to the next, and the step then gives a little back:
+        /// L += τ(above) [B0 (1 − t) + (B1 − B0) g(d)] with d = −ln min(t, 1). Unclipped, the steps sum to
+        /// 1 − τ(total), so an isothermal air gives exactly B (1 − τ); clipped, the sky was 0.4 NETD further from the
+        /// line-by-line. Where τ(above) is 0 the step adds nothing.</item>
+        /// </list>
+        /// Called from worker threads, one ray per call: no Unity API, nothing shared that it writes. Reference (air
+        /// 297.8282 K, dew point 283.9055 K, altitude 2 m, ozone 40 ppb, summer 1; from the ground straight up):
+        /// 7.5177002, 3.7819831, 2.1082375, 2.9007394 W/m²/sr. Thermal → Atmosphere Check holds it to
+        /// IMTNS/atmosphere/path_ref.py (march_sky) at 48 rays.
+        /// </summary>
+        public static void MarchSky(ThermalAtmosphere atmosphere, AtmosphereAir air, double heightM, double sinElevation,
+            Action<double, double[]> subBandRadiance, double[] sky)
+        {
+            int H2O = atmosphere.GasIndex("H2O lines");
+            int CO2 = atmosphere.GasIndex("CO2");
+            int O3 = atmosphere.GasIndex("O3");
+            int N2O = atmosphere.GasIndex("N2O");
+            int CH4 = atmosphere.GasIndex("CH4");
+            int[] fixedGases = { CO2, N2O, CH4 };
+            double[] fixedRatios = { 425e-6, 335e-9, 1.95e-6 };
+            
+            double airAmount = 0;
+            double airAmountPressure = 0;
+            double airAmountTemperature = 0;
+
+            double ozoneAmount = 0;
+            double ozoneAmountPressure = 0;
+            double ozoneAmountTemperature = 0;
+
+            double waterAmount = 0;
+            double waterAmountPressure = 0;
+            double waterAmountTemperature = 0;
+
+            double D = 0;
+
+            double[] above = new double[4] { 1, 1, 1, 1 };
+            double[] through = new double[4] { 0, 0, 0, 0 };
+            double[] one = new double[4] { 0, 0, 0, 0 };
+            double[] b0 = new double[4] { 0, 0, 0, 0 };
+            double[] b1 = new double[4] { 0, 0, 0, 0 };
+
+            for (int k = 0; k < 4; k++)
+                sky[k] = 0;
+
+            double R = EarthRadius;
+            double r0 = R + heightM;
+            double mu = sinElevation;
+            
+            double TemperatureAt(double z)
+            {
+                if (z <= AtmosphereCeiling)
+                {
+                    AirAt(air, z, out double t, out _, out _);
+                    return t;
+                }
+                AirAbove(air, z, out double tAbove, out _, out _, out _);
+                return tAbove;
+            }
+            
+            void Step(double zNear, double zFar, double lengthM)
+            {
+                double zMid = (zNear + zFar) / 2;
+                double T, p, e, ozone;
+                if (zMid <= AtmosphereCeiling)
+                {
+                    AirAt(air, zMid, out T, out p, out e);
+                    ozone = air.ozone;
+                }
+                else
+                    AirAbove(air, zMid, out T, out p, out e, out ozone);
+
+                double airDensity = p * 100 / (ThermalConstants.BoltzmannConstant * T) * 1e-6;
+                double column = airDensity * lengthM * 100;
+
+                for (int k = 0; k < 4; k++)
+                    through[k] = 1;
+
+                airAmount += column;
+                airAmountPressure += column * p;
+                airAmountTemperature += column * T;
+                for (int i = 0; i < fixedGases.Length; ++i)
+                {
+                    atmosphere.Transmission(fixedGases[i], fixedRatios[i] * airAmount,
+                        airAmountPressure / airAmount, airAmountTemperature / airAmount, 0, one);
+                    for (int k = 0; k < 4; k++)
+                        through[k] *= one[k];
+                }
+
+                double ozoneStep = ozone * column;
+                ozoneAmount += ozoneStep;
+                ozoneAmountPressure += ozoneStep * p;
+                ozoneAmountTemperature += ozoneStep * T;
+                atmosphere.Transmission(O3, ozoneAmount, ozoneAmountPressure / ozoneAmount,
+                    ozoneAmountTemperature / ozoneAmount, 0, one);
+                for (int k = 0; k < 4; k++)
+                    through[k] *= one[k];
+
+                double waterStep = (e / p) * column;
+                waterAmount += waterStep;
+                waterAmountPressure += waterStep * p;
+                waterAmountTemperature += waterStep * T;
+                atmosphere.Transmission(H2O, waterAmount, waterAmountPressure / waterAmount,
+                    waterAmountTemperature / waterAmount, 0, one);
+                for (int k = 0; k < 4; k++)
+                    through[k] *= one[k];
+
+                D += atmosphere.ContinuumFactor(T) * (e / 1013.25) * waterStep;
+                atmosphere.ContinuumTransmission(D, one);
+                for (int k = 0; k < 4; k++)
+                    through[k] *= one[k];
+
+                subBandRadiance(TemperatureAt(zNear), b0);
+                subBandRadiance(TemperatureAt(zFar), b1);
+                for (int k = 0; k < 4; k++)
+                {
+                    if (above[k] > 0)
+                    {
+                        double stepTau = through[k] / above[k];
+                        double stepDepth = -Math.Log(Math.Min(stepTau, 1));
+                        double slopeWeight = stepDepth < 1e-4
+                            ? stepDepth / 2 - stepDepth * stepDepth / 3
+                            : (1 - stepTau * (1 + stepDepth)) / stepDepth;
+
+                        sky[k] += above[k] * (b0[k] * (1 - stepTau) + (b1[k] - b0[k]) * slopeWeight);
+                    }
+                    above[k] = through[k];
+                }
+            }
+            double Z(double s) => Math.Sqrt(r0 * r0 + s * s + 2 * r0 * s * mu) - R;
+            double S(double z) => -r0 * mu + Math.Sqrt((R + z) * (R + z) - r0 * r0 * (1 - mu * mu));
+
+            var s3 = S(AtmosphereCeiling);
+            
+            int steps = Math.Max(1, (int)Math.Max(Math.Ceiling((AtmosphereCeiling - heightM) / AtmosphereStepHeight),
+                Math.Ceiling(s3 / AtmosphereStepLength)));
+
+            // for under 3KM
+            for (int i = 0; i < steps; ++i)
+            {
+                double a = s3 * i / steps;
+                double b = s3 * (i + 1) / steps;
+                Step(Z(a), Z(b), b - a);  
+            }
+            
+            // for over 3KM
+            for (int i = 0; i < SkyLayers.Length - 1; i++)
+                Step(SkyLayers[i], SkyLayers[i + 1], S(SkyLayers[i + 1]) - S(SkyLayers[i]));
+        }
+
+        /// <summary>
+        /// The atmosphere, step 5: what a Lambertian surface whose normal has world y <paramref name="normalY"/>
+        /// reflects of the sky above the horizon, per sub-band, into <paramref name="result"/> (four, W/m²/sr). The sky
+        /// is <paramref name="rows"/>, n = rows.Length / 4 of them (n odd), row r at [r * 4 + k] the sky (MarchSky) at
+        /// sin(elevation) = v², v = r / (n − 1).
+        /// <list type="bullet">
+        /// <item>R_k = (1 / π) ∫₀¹ L_k(v) G(v², N.y) 2 v dv, by Simpson's rule on the n rows: weights 1, 4, 2, 4, …, 2, 4,
+        /// 1, times h / 3, h = 1 / (n − 1).</item>
+        /// <item>G, the ring of sky at μ = sin(elevation) seen by the surface, integrated round the azimuth: with
+        /// a = √(1 − N.y²) √(1 − μ²) and b = N.y μ, G = 2π b where b ≥ a, 0 where b ≤ −a, else 2 (a sin f + b f),
+        /// f = acos(−b / a).</item>
+        /// </list>
+        /// Facing up this is 2 ∫ L μ dμ, a wall (2 / π) ∫ L √(1 − μ²) dμ. A sky of 1 everywhere gives the sky's view
+        /// factor, (1 + N.y) / 2: on 65 rows 1 facing up and 0.49959428 for a wall (Simpson's rule on the wall's
+        /// √(1 − μ²)). What lies below the horizon is not in it (the shader's (1 − F) L_air). On the reference's sky
+        /// from the ground (the case above, 65 rows), facing up: 8.6109838, 5.7680073, 2.9850726, 3.9499087 W/m²/sr.
+        /// Thermal → Atmosphere Check holds it to IMTNS/atmosphere/path_ref.py (sky_reflected).
+        /// </summary>
+        public static void SkyReflected(double[] rows, double normalY, double[] result)
+        {
+            int n = rows.Length / 4;
+            double h = 1.0 / (n - 1);
+            double sinN = Math.Sqrt(Math.Max(0, 1 - normalY * normalY));
+            for (int i = 0; i < result.Length; ++i)
+                result[i] = 0;
+
+            for (int r = 0; r < n; ++r)
+            {
+                var v = r * h;
+                var m = v * v;
+                var a = sinN * Math.Sqrt(1 - m * m);
+                var b = normalY * m;
+                double G = 0;
+                if (b >= a)
+                {
+                    G = 2 * Math.PI * b;
+                }
+                else if (b <= -a)
+                {
+                    G = 0;
+                }
+                else
+                {
+                    double f = Math.Acos(-b / a);
+                    G = 2 * (a * Math.Sin(f) + b * f);
+                }
+
+                double w = 0;
+                if (r == 0 || r == n - 1)
+                {
+                    w = 1;
+                }
+                else
+                {
+                    w = r % 2 == 0 ? 2 : 4;
+                }
+
+                for (int i = 0; i < result.Length; ++i)
+                {
+                    result[i] += rows[r * 4 + i] * G * 2 * v * w;
+                }
+            }
+            
+            for (int i = 0; i < result.Length; ++i)
+            {
+                result[i] *= h / 3 / Math.PI;
+            }
         }
 
         /// <summary>
