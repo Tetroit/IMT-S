@@ -34,4 +34,19 @@ void ThermalAtmosphereAlong(float3 fromCamera, out float4 tau, out float4 path)
     path = lerp(lerp(p00, p01, fc), lerp(p10, p11, fc), fr);
 }
 
+// The sky a surface reflects (step 5, ThermalGroundSky): per sub-band, R(N.y), what a Lambertian surface reflects of the
+// sky above the horizon by its normal's world y, from the ground's sky. One row, N.y even from -1 to 1.
+Texture2D<float4> _ThermalSkyReflected;
+float4 _ThermalSkyReflectedParams;   // x: entries
+
+// R at a normal's world y, W/m²/sr per sub-band. Read exactly: the two neighbouring entries loaded unfiltered and
+// blended in float; ThermalGroundSky.Lookup reads them the same way on the CPU. Outside [-1, 1] the end entry.
+float4 SkyReflectedAt(float normalY)
+{
+    float x = clamp((normalY + 1) * 0.5 * (_ThermalSkyReflectedParams.x - 1), 0, _ThermalSkyReflectedParams.x - 1);
+    float i = min(floor(x), _ThermalSkyReflectedParams.x - 2);
+    float4 a = _ThermalSkyReflected.Load(int3(i, 0, 0)), b = _ThermalSkyReflected.Load(int3(i + 1, 0, 0));
+    return lerp(a, b, x - i);
+}
+
 #endif

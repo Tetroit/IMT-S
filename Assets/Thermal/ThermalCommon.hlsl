@@ -5,6 +5,10 @@
 #include "ThermalAtmosphere.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
+// Temporary (step 5, the sky a surface reflects): 1, a surface reflects the ground's sky per sub-band
+// (SkyReflectedAt); 0, the grey sky of before. Goes with its 0 branch once a capture shows the cleanup bit-identical.
+#define THERMAL_SKY_REFLECTED 1
+
 // Radiance per sub-band: the atmosphere's four (ThermalAtmosphere; ThermalMath.SubBandEdges), 14-12.5, 12.5-10.22,
 // 10.22-9.26 and 9.26-8 µm, in x, y, z and w. The camera sees their sum (BandRadiance).
 TEXTURE2D(_ThermalSubBandLut);
