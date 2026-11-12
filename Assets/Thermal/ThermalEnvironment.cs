@@ -132,6 +132,8 @@ namespace IMT.Thermal
 
         // The atmosphere's table (step 3), built off the main thread.
         [NonSerialized] ThermalAtmosphereTable m_AtmosphereTable;
+        // The sky a surface reflects (step 5), from the ground's sky, built off the main thread when the air moves.
+        [NonSerialized] ThermalGroundSky m_GroundSky;
 
         [NonSerialized] Texture2D m_SkyView;      // R: sky emissivity by sqrt(direction.y)
         [NonSerialized] Texture2D m_SkyDiffuse;   // RG: in-band, broadband diffuse factor by N.y
@@ -291,6 +293,9 @@ namespace IMT.Thermal
         /// <summary>The atmosphere's table for the shader, or null before the first push.</summary>
         public ThermalAtmosphereTable AtmosphereTable => m_AtmosphereTable;
 
+        /// <summary>The sky's reflection table for the shader, or null before the first push.</summary>
+        public ThermalGroundSky GroundSky => m_GroundSky;
+
         /// <summary>How long ago each stored-heat sample is, seconds; the first, 0, is now.</summary>
         public static IReadOnlyList<double> HistoryLagSeconds => k_HistoryLags;
 
@@ -334,6 +339,8 @@ namespace IMT.Thermal
             m_LutRadiance = null;
             m_AtmosphereTable?.Dispose();
             m_AtmosphereTable = null;
+            m_GroundSky?.Dispose();
+            m_GroundSky = null;
             DestroyTable(ref m_SkyView);
             DestroyTable(ref m_SkyDiffuse);
             m_SkyViewData = m_SkyDiffuseData = null;
@@ -879,18 +886,24 @@ namespace IMT.Thermal
         {
             if (m_AtmosphereTable == null)
                 m_AtmosphereTable = new ThermalAtmosphereTable();
+            if (m_GroundSky == null)
+                m_GroundSky = new ThermalGroundSky();
+            AtmosphereAir air = AtmosphereAirAt(utc, site);
             Camera camera = m_Camera != null ? m_Camera : Camera.main;
             if (camera != null && m_LutRadiance != null)
             {
                 var inputs = new ThermalAtmosphereTable.Inputs
                 {
-                    air = AtmosphereAirAt(utc, site),
+                    air = air,
                     cameraHeightM = camera.transform.position.y,
                     farM = camera.farClipPlane,
                 };
                 m_AtmosphereTable.Update(m_Atmosphere, inputs, m_LutRadiance);
             }
+            if (m_LutRadiance != null)
+                m_GroundSky.Update(m_Atmosphere, air, m_LutRadiance);
             m_AtmosphereTable.Push();
+            m_GroundSky.Push();
         }
 
         /// <summary>

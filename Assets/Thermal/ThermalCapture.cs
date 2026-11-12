@@ -158,11 +158,21 @@ namespace IMT.Thermal
             {
                 ThermalAtmosphereTable.Inputs i = table.BuiltInputs;
                 atmosphere = string.Format(CultureInfo.InvariantCulture,
-                    "{{\"air_K\":{0:R},\"dew_point_K\":{1:R},\"altitude_m\":{2:R},\"ozone\":{3:R}," +
-                    "\"camera_height_m\":{4:R},\"far_m\":{5:R}", i.air.airTemperatureK, i.air.dewPointK,
-                    i.air.altitudeM, i.air.ozone, i.cameraHeightM, i.farM) + "}";
+                    "{{\"air_K\":{0:R},\"dew_point_K\":{1:R},\"altitude_m\":{2:R},\"ozone\":{3:R},\"summer\":{4:R}," +
+                    "\"camera_height_m\":{5:R},\"far_m\":{6:R}", i.air.airTemperatureK, i.air.dewPointK,
+                    i.air.altitudeM, i.air.ozone, i.air.summer, i.cameraHeightM, i.farM) + "}";
             }
-            return "{" + camera + ",\"atmosphere_table\":" + atmosphere + "}";
+            // The sky a surface reflects (step 5): the air its table was built for; null until one is.
+            ThermalGroundSky sky = m_Environment != null ? m_Environment.GroundSky : null;
+            string reflected = "null";
+            if (sky != null && sky.HasTable)
+            {
+                AtmosphereAir a = sky.BuiltAir;
+                reflected = string.Format(CultureInfo.InvariantCulture,
+                    "{{\"air_K\":{0:R},\"dew_point_K\":{1:R},\"altitude_m\":{2:R},\"ozone\":{3:R},\"summer\":{4:R}",
+                    a.airTemperatureK, a.dewPointK, a.altitudeM, a.ozone, a.summer) + "}";
+            }
+            return "{" + camera + ",\"atmosphere_table\":" + atmosphere + ",\"sky_reflected\":" + reflected + "}";
         }
     }
 }
