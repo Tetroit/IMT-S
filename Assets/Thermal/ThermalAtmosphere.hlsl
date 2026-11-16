@@ -49,4 +49,23 @@ float4 SkyReflectedAt(float normalY)
     return lerp(a, b, x - i);
 }
 
+// The camera's own sky (ThermalCameraSky): per sub-band, the sky seen from a height along a direction, the table over
+// the camera's height (y, every _ThermalCameraSkyParams.z m) by direction (x, sin(elevation) = w^3, w even).
+Texture2D<float4> _ThermalCameraSky;
+float4 _ThermalCameraSkyParams;   // x: rows, y: heights, z: metres between heights
+
+// The sky along a normalised world direction from heightM above the ground, W/m²/sr per sub-band. Read exactly: the
+// four neighbouring entries loaded unfiltered and blended in float; ThermalCameraSky.Lookup reads them the same way on
+// the CPU. w = cbrt(direction.y), 0 below the horizon (its row); the height clamped to the table, 0 to the ceiling.
+float4 CameraSkyAt(float3 direction, float heightM)
+{
+    float rows = _ThermalCameraSkyParams.x, heights = _ThermalCameraSkyParams.y;
+    float x = pow(saturate(direction.y), 1.0 / 3.0) * (rows - 1);
+    float y = clamp(heightM / _ThermalCameraSkyParams.z, 0, heights - 1);
+    float c = min(floor(x), rows - 2), r = min(floor(y), heights - 2);
+    float4 a = _ThermalCameraSky.Load(int3(c, r, 0)), b = _ThermalCameraSky.Load(int3(c + 1, r, 0));
+    float4 d = _ThermalCameraSky.Load(int3(c, r + 1, 0)), e = _ThermalCameraSky.Load(int3(c + 1, r + 1, 0));
+    return lerp(lerp(a, b, x - c), lerp(d, e, x - c), y - r);
+}
+
 #endif

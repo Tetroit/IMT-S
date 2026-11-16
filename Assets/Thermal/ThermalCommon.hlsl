@@ -76,10 +76,16 @@ float2 SkyDiffuse(float normalY)
     return SAMPLE_TEXTURE2D_LOD(_ThermalSkyDiffuse, sampler_ThermalSkyDiffuse, float2(u, 0.5), 0).rg;
 }
 
-// Per sub-band, the sky's in-band emissivity in each: grey across the band for now.
+#define THERMAL_CAMERA_SKY 1
+
+// The sky the camera sees along a normalised world direction, per sub-band (Thermal/Sky).
 float4 SkyRadiance(float3 direction)
 {
+#if THERMAL_CAMERA_SKY
+    return CameraSkyAt(direction, _WorldSpaceCameraPos.y);
+#else
     return SkyViewEmissivity(direction) * _ThermalAirSubBandRadiance;
+#endif
 }
 
 // Item 5 step 2, stored heat: the past samples ThermalEnvironment pushes each frame (sample 0 is now, the same values
