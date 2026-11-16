@@ -16,7 +16,7 @@ namespace IMT.Thermal
     /// .json naming the dimensions. Raw rather than PNG or EXR because the consumer is numpy, and
     /// because any image encoder is another place values could be silently transformed.
     /// Each frame also gets its own frame_N.json: the camera's pose and projection, and the inputs the atmosphere's
-    /// table in use was built for (step 4), so a capture can be predicted pixel by pixel. They are taken when the
+    /// table in use was built for, so a capture can be predicted pixel by pixel. They are taken when the
     /// readback is requested, before that frame renders: the pixels are the frame before's, which in a still scene
     /// is the same.
     /// </summary>
@@ -162,7 +162,7 @@ namespace IMT.Thermal
                     "\"camera_height_m\":{5:R},\"far_m\":{6:R}", i.air.airTemperatureK, i.air.dewPointK,
                     i.air.altitudeM, i.air.ozone, i.air.summer, i.cameraHeightM, i.farM) + "}";
             }
-            // The sky a surface reflects (step 5): the air its table was built for; null until one is.
+            // The sky a surface reflects: the air its table was built for; null until one is.
             ThermalGroundSky sky = m_Environment != null ? m_Environment.GroundSky : null;
             string reflected = "null";
             if (sky != null && sky.HasTable)

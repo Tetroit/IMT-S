@@ -1,4 +1,4 @@
-// The thermal shader for terrain (2026-11-02): Thermal/Base with a vertex stage of its own, for a terrain that raises
+// The thermal shader for terrain: Thermal/Base with a vertex stage of its own, for a terrain that raises
 // its meshes by a height map. All the physics is ThermalRadianceAtCamera's (ThermalSurfaceRadiance.hlsl), the same
 // function Thermal/Base calls, so the thermal camera sees the terrain exactly as it would see the same surface drawn
 // with Thermal/Base. The two places marked TERRAIN are the terrain's own: the height and the normal.

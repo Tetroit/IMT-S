@@ -12,13 +12,13 @@ float4 _ThermalLutParams;
 float3 _ThermalSunDirection;
 float _ThermalAirTemperature;
 float4 _ThermalAirSubBandRadiance;     // the LUT at the air temperature, interpolated once per frame on the CPU
-float _ThermalWindSpeed;               // m/s at 10 m, open terrain (item 6)
+float _ThermalWindSpeed;               // m/s at 10 m, open terrain
 float _ThermalDirectNormalIrradiance;
 float _ThermalDiffuseHorizontalIrradiance;
 float _ThermalGlobalHorizontalIrradiance;
 float _ThermalGroundAlbedo;
 
-// D-013 sky tables, baked by ThermalEnvironment from ThermalMath.SkyEmissivity / SkyDiffuse.
+// Sky tables, baked by ThermalEnvironment from ThermalMath.SkyEmissivity / SkyDiffuse.
 // Dimensionless: multiply by _ThermalAirSubBandRadiance for in-band radiance, by T_air^4 for the balance.
 TEXTURE2D(_ThermalSkyView);
 SAMPLER(sampler_ThermalSkyView);
@@ -39,7 +39,7 @@ ThermalEnvironment MakeEnvironment()
     return e;
 }
 
-// The LUT read exactly (item 10, 2026-10-27): its two neighbouring entries loaded unfiltered and blended in float. The
+// The LUT read exactly: its two neighbouring entries loaded unfiltered and blended in float. The
 // hardware's bilinear filter holds its weight in 8 bits, so a temperature on one of its 1/256 steps jumped a whole step
 // (0.0037 W/m²/sr, 0.11 NETD) whenever the GPU computed it one ulp apart from one frame to the next. ThermalEnvironment's
 // SubBandRadiance interpolates the same entries the same way on the CPU.
@@ -88,7 +88,7 @@ float4 SkyRadiance(float3 direction)
 #endif
 }
 
-// Item 5 step 2, stored heat: the past samples ThermalEnvironment pushes each frame (sample 0 is now, the same values
+// Stored heat: the past samples ThermalEnvironment pushes each frame (sample 0 is now, the same values
 // as the globals above), and per surface group that stores heat its weights, row r's in [2r] and [2r + 1]. The ground
 // albedo and the shadow are the current ones for every sample.
 #define THERMAL_HISTORY_ROWS 5

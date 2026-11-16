@@ -1,7 +1,7 @@
 #ifndef THERMAL_ATMOSPHERE_INCLUDED
 #define THERMAL_ATMOSPHERE_INCLUDED
 
-// The atmosphere's table (step 3, ThermalAtmosphereTable): per sub-band, the transmission τ and the path radiance L_path
+// The atmosphere's table (ThermalAtmosphereTable): per sub-band, the transmission τ and the path radiance L_path
 // from the camera along 128 directions out to 256 ranges. A range per column, a direction per row, the sub-bands in
 // x, y, z and w. Plain HLSL, so the Atmosphere Check's compute shader reads it exactly as Thermal/Base does.
 Texture2D<float4> _ThermalAtmosphereTau;
@@ -9,7 +9,7 @@ Texture2D<float4> _ThermalAtmospherePath;
 float4 _ThermalAtmosphereParams;   // x: directions, y: ranges, z: range scale (m), w: the last range (m)
 
 // The air between the camera and a point <fromCamera> metres away (world space, the point minus the camera): τ and
-// L_path per sub-band. Read exactly, as the LUT is (item 10): the four neighbouring entries loaded unfiltered and
+// L_path per sub-band. Read exactly, as the LUT is: the four neighbouring entries loaded unfiltered and
 // blended in float. Rows are even in sign(v) v² of sin(elevation) and columns in log(1 + s / scale), so both are
 // inverted here; ThermalAtmosphereTable.Lookup reads the same entries the same way on the CPU. Beyond the last range
 // the last column, above or below every row the outermost.
@@ -34,8 +34,8 @@ void ThermalAtmosphereAlong(float3 fromCamera, out float4 tau, out float4 path)
     path = lerp(lerp(p00, p01, fc), lerp(p10, p11, fc), fr);
 }
 
-// The sky a surface reflects (step 5, ThermalGroundSky): per sub-band, R(N.y), what a Lambertian surface reflects of the
-// sky above the horizon by its normal's world y, from the ground's sky. One row, N.y even from -1 to 1.
+// The sky a surface reflects (ThermalGroundSky): per sub-band, R(N.y), what a Lambertian surface reflects of the sky
+// above the horizon by its normal's world y, from the ground's sky. One row, N.y even from -1 to 1.
 Texture2D<float4> _ThermalSkyReflected;
 float4 _ThermalSkyReflectedParams;   // x: entries
 

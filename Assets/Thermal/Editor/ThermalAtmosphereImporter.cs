@@ -7,7 +7,7 @@ using UnityEngine;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// Imports IMTNS/atmosphere/bake_atmosphere.py's output - a .atmosphere file, JSON, thermal-atmosphere/2 - as a
+    /// Imports bake_atmosphere.py's output - a .atmosphere file, JSON, thermal-atmosphere/2 - as a
     /// <see cref="ThermalAtmosphere"/>. Checked on import: the format, four sub-bands, ascending grids, each table's
     /// size and sum (every value read as written), every transmission in [0, 1] and none rising with the amount of gas;
     /// the same for H2O's continuum table and its D.

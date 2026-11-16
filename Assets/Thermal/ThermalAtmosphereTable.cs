@@ -5,10 +5,9 @@ using UnityEngine;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// The atmosphere's table for the shader (the atmosphere's build, step 3; decided 2026-10-29, measured with
-    /// IMTNS/atmosphere/path_options.py): per sub-band, the transmission τ and the path radiance L_path from the camera
-    /// along <see cref="Directions"/> directions out to <see cref="Ranges"/> ranges, one ThermalMath.MarchRay per
-    /// direction. Two RGBAFloat textures, a range per column and a direction per row, the sub-bands in RGBA
+    /// The atmosphere's table for the shader: per sub-band, the transmission τ and the path radiance L_path from the
+    /// camera along <see cref="Directions"/> directions out to <see cref="Ranges"/> ranges, one ThermalMath.MarchRay
+    /// per direction. Two RGBAFloat textures, a range per column and a direction per row, the sub-bands in RGBA
     /// (ThermalMath.SubBandEdges' order).
     /// <list type="bullet">
     /// <item>Directions even in sign(v) v² of sin(elevation), v from −1 to 1: dense at the horizon, where the paths
@@ -18,15 +17,15 @@ namespace IMT.Thermal
     /// Against each target's own walk: 0.41 NETD for a 900 m camera out to 40 km, 0.23 for a 2 m camera out to 5 km.
     /// Built off the main thread, the rays in parallel, and swapped in whole when done, so a build never stalls a
     /// frame. A new build starts when the camera height or the air has moved enough since the last one began to move
-    /// the image by ~0.05 NETD. Until MarchRay is written the table stays neutral: τ 1, L_path 0.
+    /// the image by ~0.05 NETD. While MarchRay throws NotImplementedException the table stays neutral: τ 1, L_path 0.
     /// </summary>
     public sealed class ThermalAtmosphereTable : IDisposable
     {
         public const int Directions = 128, Ranges = 256;
         public const double RangeScale = 50;   // m
 
-        // Each alone moves the image by ~0.05 NETD (path_options.py refresh: 0.28 NETD per 0.01 K of air, 0.50 per
-        // 0.01 K of dew point, 0.14 per 0.5 m of camera height).
+        // Each alone moves the image by ~0.05 NETD (0.28 NETD per 0.01 K of air, 0.50 per 0.01 K of dew point, 0.14
+        // per 0.5 m of camera height).
         const double k_HeightStep = 0.15, k_AirStep = 0.002, k_DewStep = 0.001, k_OzoneStep = 0.1e-9;
 
         // ThermalAtmosphere.hlsl's names; the Atmosphere Check binds its own tables by them too.
@@ -183,7 +182,7 @@ namespace IMT.Thermal
         /// <summary>What the table in the textures was built for (valid when <see cref="HasTable"/>).</summary>
         public Inputs BuiltInputs => m_Built;
 
-        /// <summary>True while ThermalMath.MarchRay is not written and the table stays neutral.</summary>
+        /// <summary>True while ThermalMath.MarchRay throws NotImplementedException: the table stays neutral.</summary>
         public bool MarchIsPlaceholder => m_NotWritten;
 
         public Texture2D Tau => m_Tau;
@@ -252,7 +251,7 @@ namespace IMT.Thermal
             }
             if (problem == k_NotWritten)
             {
-                // Tried once per domain reload: writing it recompiles, which clears this.
+                // Tried once per domain reload: a recompile clears this.
                 m_NotWritten = true;
                 Debug.LogWarning("[Thermal] ThermalMath.MarchRay is not written yet, so the atmosphere's table stays " +
                                  "neutral: τ 1, no path radiance");
@@ -275,7 +274,7 @@ namespace IMT.Thermal
                    a.air.altitudeM != b.air.altitudeM || a.farM != b.farM;
         }
 
-        /// <summary>Binds the textures and the layout as shader globals (step 4 reads them).</summary>
+        /// <summary>Binds the textures and the layout as shader globals (ThermalAtmosphere.hlsl reads them).</summary>
         public void Push()
         {
             EnsureTextures();

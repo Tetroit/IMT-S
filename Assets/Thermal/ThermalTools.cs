@@ -100,7 +100,7 @@ namespace IMT.Thermal
                 Debug.LogError(string.Format("[Solar] {0} of {1} checks FAILED", failed, cases.Length + 1));
         }
 
-        // Reference values from pvlib 0.16.1, generated 2026-09-28: clearsky.ineichen, atmosphere
+        // Reference values from pvlib 0.16.1: clearsky.ineichen, atmosphere
         // get_relative_airmass ('kastenyoung1989'), alt2pres, get_absolute_airmass, and
         // irradiance.get_extra_radiation ('spencer', solar constant 1366.1).
         [MenuItem("Thermal/Clear Sky Check")]
@@ -168,8 +168,8 @@ namespace IMT.Thermal
                 Debug.LogError($"[ClearSky] {failed} of {checks} checks FAILED");
         }
 
-        // Reference values from IMTNS/air_check_ref.py, generated 2026-09-28. Sunrise and sunset: NOAA's
-        // formula on solar_ref's line-for-line port of Solar, declination and equation of time at 12:00 UTC;
+        // Reference values from air_check_ref.py. Sunrise and sunset: NOAA's formula on solar_ref's line-for-line port
+        // of Solar, declination and equation of time at 12:00 UTC;
         // pvlib's SPA agrees within 37 s at the equinox, where the declination moves fastest, and 7 s
         // elsewhere. Air: Parton-Logan with the rescaled night, 285-295 K, a 2.19, b 2.58, c 0.22, the cycle
         // running from one day's minimum to the next. Humidity: Tetens.
@@ -186,7 +186,7 @@ namespace IMT.Thermal
                 else { failed++; Debug.LogError("[Air] " + line); }
             }
 
-            // A function not written yet skips its section instead of ending the check.
+            // A function that throws NotImplementedException skips its section instead of ending the check.
             void Section(string function, Action run)
             {
                 try { run(); }
@@ -323,7 +323,7 @@ namespace IMT.Thermal
                 }
 
                 // The same values sweeping backwards: nothing carried from one call to the next, because
-                // D-008's history evaluates past instants in any order.
+                // The stored-heat history evaluates past instants in any order.
                 {
                     var start = new DateTime(2026, 6, 20, 0, 0, 0, DateTimeKind.Utc);
                     var forward = new double[minutes + 1];
@@ -363,7 +363,7 @@ namespace IMT.Thermal
         }
 
 
-        // Every ThermalSiteProfile in the project (D-016): imported whole, and blended without a step. On the
+        // Every ThermalSiteProfile in the project: imported whole, and blended without a step. On the
         // 15th at 00:00 UTC it gives its months exactly; hour by hour across 2027-2028, a leap year included,
         // nothing jumps - the year boundary and every month boundary among them.
         [MenuItem("Thermal/Site Profile Check")]
@@ -412,7 +412,7 @@ namespace IMT.Thermal
                     stepTl = Math.Max(stepTl, Math.Abs(s.linkeTurbidity - prev.linkeTurbidity));
                     prev = s;
                 }
-                // Item 6: the wind, if the profile has one - exact on the 15th at every whole hour, and minute by minute
+                // The wind, if the profile has one - exact on the 15th at every whole hour, and minute by minute
                 // over the same two years never faster than its own table allows.
                 bool windOk = true;
                 string wind = "no wind (the environment's setting drives it)";
@@ -440,9 +440,9 @@ namespace IMT.Thermal
                 Debug.LogError($"[Site] {failed} of {guids.Length} profiles FAILED");
         }
 
-        // BEGIN WindContinuity - also compiled, verbatim, by IMTNS/wind_profile_harness against broken blends.
+        // BEGIN WindContinuity - also compiled, verbatim, by wind_profile_harness against broken blends.
         /// <summary>
-        /// A profile's wind (item 6): on the 15th at each whole hour, the largest difference from the month's own
+        /// A profile's wind: on the 15th at each whole hour, the largest difference from the month's own
         /// value there moved toward the next month's by the time since 00:00 (months blend from the 15th at 00:00,
         /// as the air does); and, minute by minute over 2027-2028, the largest change, against the most its blending
         /// can give - the table's steepest hour-to-hour change spread over an hour, plus its steepest month-to-month
@@ -495,7 +495,7 @@ namespace IMT.Thermal
         }
         // END WindContinuity
 
-        // D-010's MVP maps against values known to the texel. A property map of four columns - absorptivity
+        // The per-texel maps against values known to the texel. A property map of four columns - absorptivity
         // 230/255 or 77/255 by emissivity 250/255 or 26/255, exact in 8 bits - and a normal map of three rows,
         // bottom to top: tilted 20 degrees along the bitangent one way, flat, and 20 degrees the other.
         // Then a ThermalMaterial wearing both and a 2 x 2 m quad wearing that, facing south (a quad faces its
@@ -582,7 +582,7 @@ namespace IMT.Thermal
         }
 
         // The house tool's path - Graphics.DrawMeshInstanced with the thermal material in a property block -
-        // against the renderer path D-010 verified. A map test panel, plus ThermalInstancingTest drawing four
+        // against the renderer path. A map test panel, plus ThermalInstancingTest drawing four
         // instanced panels in a row with it: two copies of the map material beside it, which must reproduce its
         // twelve cells, and two of a uniform material (absorptivity and emissivity 0.5) at the ends, the eastern
         // one turned 30 degrees.
@@ -618,7 +618,7 @@ namespace IMT.Thermal
                       "New Material.mat (the thermal override) - expected to fail - then once with it ticked.");
         }
 
-        // Maps at a distance (Next, item 4): does a surface's mean radiance hold as coarser mips take over? Two 64 x 64
+        // Maps at a distance: does a surface's mean radiance hold as coarser mips take over? Two 64 x 64
         // maps in rows 8 texels tall, which from mip level 4 on average into one value: a normal map tilting the rows
         // 20 degrees down and up in turn (G 84 and 172, mean 128, the flat encoding) and a property map alternating
         // bare zinc (140, 51) with light paint (64, 235), mean (102, 143). Three materials wearing them, and a
@@ -777,7 +777,7 @@ namespace IMT.Thermal
                 Debug.LogWarning("[Distance] " + warning);
         }
 
-        // Next, item 10: a static scene whose frames alternate between exact states. Puts a ThermalFlickerProbe on
+        // For a static scene whose frames alternate between exact states: puts a ThermalFlickerProbe on
         // the thermal camera and says how to run it: untouched first, then a toggle at a time, so the log shows which
         // change, if any, stops the alternation.
         [MenuItem("Thermal/Add Flicker Probe")]

@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// Thermal → Create Distance Test (D-010: maps at a distance). Sits on a backdrop quad that has no thermal
+    /// Thermal → Create Distance Test. Sits on a backdrop quad that has no thermal
     /// material - it shows the override's own values - and draws a ladder of 1 m panels just in front of it with
     /// Graphics.DrawMesh, each with its own property block, the way the house tool draws its roofs. Rung k tiles its
     /// maps 2^k times, so it samples the mip level a panel tiled once would at 2^k times the distance: one capture

@@ -47,7 +47,7 @@ namespace IMT.Thermal
         }
     }
 
-    /// <summary>The ground's air a ray from the camera starts in (the atmosphere, step 3).</summary>
+    /// <summary>The ground's air a ray from the camera starts in (the atmosphere).</summary>
     public struct AtmosphereAir
     {
         public double airTemperatureK; // at the ground, now (ThermalEnvironment.AirTemperature)
@@ -367,7 +367,7 @@ namespace IMT.Thermal
             return new SolarIrradiance() { directNormal = dni, diffuseHorizontal = dhi, globalHorizontal = ghi };
         }
 
-        // air through the day (Next, item 3) - called by ThermalEnvironment every push
+        // air through the day - called by ThermalEnvironment every push
 
         /// <summary>
         /// Sunrise and sunset, both UTC, for the day whose solar noon falls on <paramref name="utcDate"/>'s
@@ -392,12 +392,12 @@ namespace IMT.Thermal
         /// day's minimum, near sunrise, through its maximum in the afternoon to sunset, then an exponential
         /// decline through the night to the next minimum. <paramref name="minK"/> and <paramref name="maxK"/>
         /// are the day's extremes, equal for a constant air temperature. Must be a pure function of time -
-        /// D-008's history evaluates it at past instants - and continuous: no step at sunrise or sunset.
+        /// the stored heat's history evaluates it at past instants - and continuous: no step at sunrise or sunset.
         /// The original night curve does not end at the next minimum, which leaves a step at dawn unless
         /// it is rescaled to.
         /// Coefficients, in hours: <paramref name="a"/> the maximum's lag, <paramref name="b"/> the night
         /// decay, <paramref name="c"/> the minimum's time after sunrise. Fitted to KNMI De Bilt clear days
-        /// 2021-2026, rescaled night form (IMTNS/fit_air_temperature.py): a 2.19, b 2.58, c 0.22.
+        /// 2021-2026, rescaled night form (fit_air_temperature.py): a 2.19, b 2.58, c 0.22.
         /// </summary>
         public static double AirTemperature(DateTime utc, double latDeg, double lonDeg, double minK, double maxK,
             double a, double b, double c)
@@ -452,7 +452,7 @@ namespace IMT.Thermal
         }
 
         /// <summary>
-        /// Item 5 step 2, stored heat: how much each past sample counts, for a surface on a semi-infinite solid of
+        /// Stored heat: how much each past sample counts, for a surface on a semi-infinite solid of
         /// effusivity <paramref name="effusivity"/> (e = √(kρc), J m⁻² K⁻¹ s^-½) behind a surface conductance
         /// <paramref name="conductance"/> (H, W m⁻² K⁻¹). <paramref name="lagSeconds"/>: how long ago each sample is,
         /// ascending, the first 0 (now), all under a day. Fills <paramref name="weights"/>, the same length; they sum
@@ -462,7 +462,7 @@ namespace IMT.Thermal
         /// (<see cref="ThermalSpecialFunctions.Erfcx"/>). The inputs are linear between samples, and after the last one
         /// run back to sample 0's value at 24 h: every earlier day is taken to be the same as the last 24 h, so the
         /// past folds onto one day. Sixty days of intervals, then the rest, 1 − R(60 d), shared by each sample's part
-        /// of the day. Decided 2026-10-26; Thermal → History Check holds it to IMTNS/history_check_ref.py.
+        /// of the day. Thermal → History Check holds it to history_check_ref.py.
         /// </summary>
         public static void HistoryWeights(double effusivity, double conductance, double[] lagSeconds, double[] weights)
         {
@@ -511,21 +511,20 @@ namespace IMT.Thermal
             }
         }
 
-        // The atmosphere's march (step 3, decided 2026-10-29; IMTNS/atmosphere/path_options.py): a step at most this
-        // high and this long, within 0.19 NETD of 1 m steps; and the heights the air is held to, so rays that leave
-        // the scene stay finite.
+        // The atmosphere's march: a step at most this high and this long, within 0.19 NETD of 1 m steps; and the
+        // heights the air is held to, so rays that leave the scene stay finite.
         public const double AtmosphereStepHeight = 50, AtmosphereStepLength = 1000; // m
         public const double AtmosphereFloor = -500, AtmosphereCeiling = 3000; // m above the ground
 
         /// <summary>
-        /// The atmosphere, step 3: the air at <paramref name="heightM"/> above the ground, the height first held to
+        /// The atmosphere: the air at <paramref name="heightM"/> above the ground, the height first held to
         /// <see cref="AtmosphereFloor"/>..<see cref="AtmosphereCeiling"/>. Temperature falls 6.5 K/km from
         /// <c>air.airTemperatureK</c>; pressure is 1013.25 hPa at sea level with an 8400 m scale height, so
         /// 1013.25 exp(−(altitude + z) / 8400); water vapour's partial pressure is the saturation pressure at the
         /// dew point (Magnus, as <see cref="RelativeHumidity"/>) with a 2000 m scale height. Outputs K, hPa, hPa.
         /// Reference: air 297.8282 K, dew point 283.9055 K, altitude 2 m, at 450 m: 294.9032 K, 960.1685 hPa,
         /// 10.31275 hPa; at 5000 m (held to 3000): 278.3282 K, 708.7744 hPa, 2.88170 hPa.
-        /// Thermal → Atmosphere Check holds it to IMTNS/atmosphere/path_ref.py.
+        /// Thermal → Atmosphere Check holds it to path_ref.py.
         /// </summary>
         public static void AirAt(AtmosphereAir air, double heightM, out double temperatureK, out double pressureHPa,
             out double vapourHPa)
@@ -543,11 +542,11 @@ namespace IMT.Thermal
             vapourHPa = E(air.dewPointK) * Math.Exp(-z / 2000);
         }
 
-        // The march to the top (step 5, decided 2026-11-03): it stops here, within 0.1 NETD of 60 km.
+        // The march to the top: it stops here, within 0.1 NETD of 60 km.
         public const double AtmosphereTop = 50000; // m above the ground
 
         /// <summary>
-        /// The atmosphere, step 5: the air at <paramref name="heightM"/> above the ground from
+        /// The atmosphere: the air at <paramref name="heightM"/> above the ground from
         /// <see cref="AtmosphereCeiling"/> to <see cref="AtmosphereTop"/>, the height first held to that range: the
         /// standard upper air (<see cref="ThermalUpperAir.Standard"/>, blended by <c>air.summer</c>) joined to
         /// <see cref="AirAt"/>'s air at the ceiling. With z the held height, km = (altitude + z) / 1000 and km3 the
@@ -566,7 +565,7 @@ namespace IMT.Thermal
         /// At the ceiling it gives AirAt's temperature, pressure and vapour. Outputs K, hPa, hPa and a fraction.
         /// Reference (air 297.8282 K, dew point 283.9055 K, altitude 2 m, summer 1): at 11111 m 227.903223 K, 238.542398
         /// hPa, 0.0185547290 hPa, ozone 1.83774e-7; at 3000 m 278.3282 K, 708.774423 hPa, 2.88170133 hPa, 4.22312e-8.
-        /// Thermal → Atmosphere Check holds it to IMTNS/atmosphere/path_ref.py (air_above).
+        /// Thermal → Atmosphere Check holds it to path_ref.py (air_above).
         /// </summary>
         public static void AirAbove(AtmosphereAir air, double heightM, out double temperatureK, out double pressureHPa,
             out double vapourHPa, out double ozone)
@@ -609,7 +608,7 @@ namespace IMT.Thermal
         }
 
         /// <summary>
-        /// The atmosphere, step 5: the sky arriving at <paramref name="heightM"/> above the ground (0 to
+        /// The atmosphere: the sky arriving at <paramref name="heightM"/> above the ground (0 to
         /// <see cref="AtmosphereCeiling"/>) from <paramref name="sinElevation"/> (≥ 0), per sub-band, into
         /// <paramref name="sky"/> (four, ThermalMath.SubBandEdges' order, W/m²/sr): the air's radiance along the ray
         /// to <see cref="AtmosphereTop"/>, space beyond it at 0 K.
@@ -639,8 +638,8 @@ namespace IMT.Thermal
         /// </list>
         /// Called from worker threads, one ray per call: no Unity API, nothing shared that it writes. Reference (air
         /// 297.8282 K, dew point 283.9055 K, altitude 2 m, ozone 40 ppb, summer 1; from the ground straight up):
-        /// 7.5177002, 3.7819831, 2.1082375, 2.9007394 W/m²/sr. Thermal → Atmosphere Check holds it to
-        /// IMTNS/atmosphere/path_ref.py (march_sky) at 48 rays.
+        /// 7.5177002, 3.7819831, 2.1082375, 2.9007394 W/m²/sr. Thermal → Atmosphere Check holds it to path_ref.py
+        /// (march_sky) at 48 rays.
         /// </summary>
         public static void MarchSky(ThermalAtmosphere atmosphere, AtmosphereAir air, double heightM, double sinElevation,
             Action<double, double[]> subBandRadiance, double[] sky)
@@ -782,7 +781,7 @@ namespace IMT.Thermal
         }
 
         /// <summary>
-        /// The atmosphere, step 5: what a Lambertian surface whose normal has world y <paramref name="normalY"/>
+        /// The atmosphere: what a Lambertian surface whose normal has world y <paramref name="normalY"/>
         /// reflects of the sky above the horizon, per sub-band, into <paramref name="result"/> (four, W/m²/sr). The sky
         /// is <paramref name="rows"/>, n = rows.Length / 4 of them (n odd), row r at [r * 4 + k] the sky (MarchSky) at
         /// sin(elevation) = v², v = r / (n − 1).
@@ -797,7 +796,7 @@ namespace IMT.Thermal
         /// factor, (1 + N.y) / 2: on 65 rows 1 facing up and 0.49959428 for a wall (Simpson's rule on the wall's
         /// √(1 − μ²)). What lies below the horizon is not in it (the shader's (1 − F) L_air). On the reference's sky
         /// from the ground (the case above, 65 rows), facing up: 8.6109838, 5.7680073, 2.9850726, 3.9499087 W/m²/sr.
-        /// Thermal → Atmosphere Check holds it to IMTNS/atmosphere/path_ref.py (sky_reflected).
+        /// Thermal → Atmosphere Check holds it to path_ref.py (sky_reflected).
         /// </summary>
         public static void SkyReflected(double[] rows, double normalY, double[] result)
         {
@@ -851,7 +850,7 @@ namespace IMT.Thermal
         }
 
         /// <summary>
-        /// The atmosphere, step 3: march one ray from the camera, <paramref name="cameraHeightM"/> above the ground,
+        /// The atmosphere: march one ray from the camera, <paramref name="cameraHeightM"/> above the ground,
         /// climbing at <paramref name="sinElevation"/> (negative looking down), and record at each of
         /// <paramref name="ranges"/> (m, ascending, the first 0) the transmission from the camera and the path
         /// radiance, per sub-band: <paramref name="tau"/>[m * 4 + k] and <paramref name="path"/>[m * 4 + k], k in
@@ -867,12 +866,12 @@ namespace IMT.Thermal
         /// transmission is looked up for the whole path so far, <paramref name="atmosphere"/>.Transmission(gas, Σu,
         /// Σup / Σu, ΣuT / Σu, 0), and the five multiplied: τ(through). Never the steps' own transmissions
         /// multiplied.</item>
-        /// <item>H2O split (thermal-atmosphere/2, decided 2026-11-03): its lines are the gas "H2O lines" (no e axis), and
-        /// its continuum comes on its own, by a running sum D = Σ f(T) e u over the steps: f =
-        /// <paramref name="atmosphere"/>.ContinuumFactor(T), T and e the step's air at its middle (e in atm, hPa /
-        /// 1013.25), u the step's H2O. <paramref name="atmosphere"/>.ContinuumTransmission(D) multiplies τ(through)
-        /// too. (The joint H2O table this replaced, looked up at the u-weighted T, put the sky 21 NETD too bright: the
-        /// continuum grows as the air cools and should weigh T by e u.)</item>
+        /// <item>H2O split: its lines are the gas "H2O lines" (no e axis), and its continuum comes on its own, by a
+        /// running sum D = Σ f(T) e u over the steps: f = <paramref name="atmosphere"/>.ContinuumFactor(T), T and e the
+        /// step's air at its middle (e in atm, hPa / 1013.25), u the step's H2O.
+        /// <paramref name="atmosphere"/>.ContinuumTransmission(D) multiplies τ(through) too. (The joint H2O table this
+        /// replaced, looked up at the u-weighted T, put the sky 21 NETD too bright: the continuum grows as the air
+        /// cools and should weigh T by e u.)</item>
         /// <item>The step's own radiance, B linear in its own depth: t = τ(through) / τ(above), d = −ln t, and
         /// L += τ(above) [B0 (1 − t) + (B1 − B0) (1 − t (1 + d)) / d], B0 and B1 the sub-band radiance
         /// (<paramref name="subBandRadiance"/>) at the air temperatures of the step's camera end and far end. Under
@@ -880,8 +879,8 @@ namespace IMT.Thermal
         /// </list>
         /// Called from worker threads, one ray per call and several at once: no Unity API, nothing shared that it
         /// writes. A table is 128 calls of up to ~500 steps, and while the camera climbs one is built every ~20 ms, so
-        /// make its few small arrays once per call, not per step. Thermal → Atmosphere Check holds it to
-        /// IMTNS/atmosphere/path_ref.py.
+        /// its few small arrays are made once per call, not per step. Thermal → Atmosphere Check holds it to
+        /// path_ref.py.
         /// </summary>
         public static void MarchRay(ThermalAtmosphere atmosphere, AtmosphereAir air, double cameraHeightM,
             double sinElevation, double[] ranges, Action<double, double[]> subBandRadiance,

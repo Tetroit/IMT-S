@@ -9,7 +9,7 @@ namespace IMT.Thermal
 {
     /// <summary>
     /// Locks the import of every texture named <c>*_Thermal</c> - the trim sheet's thermal map, R = solar
-    /// absorptivity and G = emissivity painted as values (D-010) - to the settings that keep those values intact:
+    /// absorptivity and G = emissivity painted as values - to the settings that keep those values intact:
     /// linear, uncompressed, not resized, and mipmapped with a box filter, so each level is the mean of the one
     /// above and a surface reads the same at every distance. Unity's defaults would decode it as sRGB and compress
     /// it, and nothing would look wrong.

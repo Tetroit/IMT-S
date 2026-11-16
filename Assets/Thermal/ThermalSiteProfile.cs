@@ -4,13 +4,13 @@ using UnityEngine;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// A site's clear-sky climate through the year, for <see cref="ThermalEnvironment"/> (D-016): where the
+    /// A site's clear-sky climate through the year, for <see cref="ThermalEnvironment"/>: where the
     /// site is, and per month the clear day's air - minimum, maximum and Parton-Logan a, b, c - its dew point
-    /// and the Linke turbidity; since item 6, optionally its 10 m wind at each whole UTC hour. Built outside Unity by IMTNS/site_profile.py and imported from its
-    /// .siteprofile file by ThermalSiteProfileImporter, not edited by hand.
+    /// and the Linke turbidity; optionally its 10 m wind at each whole UTC hour. Built outside Unity by site_profile.py
+    /// and imported from its .siteprofile file by ThermalSiteProfileImporter, not edited by hand.
     ///
     /// Between months the values blend linearly from one mid-month anchor (the 15th, 00:00 UTC) to the next.
-    /// That is a pure, continuous function of time: nothing steps at a month boundary, and D-008's history
+    /// That is a pure, continuous function of time: nothing steps at a month boundary, and the stored-heat history
     /// can sample any past instant. The wind also blends between whole hours, across midnight too.
     /// </summary>
     public class ThermalSiteProfile : ScriptableObject
@@ -31,7 +31,7 @@ namespace IMT.Thermal
         [SerializeField] float m_Altitude;
         [SerializeField, TextArea(2, 8)] string m_Provenance;
         [SerializeField] Month[] m_Months;
-        // Item 6: the clear day's 10 m wind, m/s, at 00, 01 ... 23 UTC on each month's 15th, January's 24 first.
+        // The clear day's 10 m wind, m/s, at 00, 01 ... 23 UTC on each month's 15th, January's 24 first.
         // Empty for a profile built without wind; ThermalEnvironment's own setting drives it then.
         [SerializeField] double[] m_WindHourly;
 
@@ -44,7 +44,7 @@ namespace IMT.Thermal
         /// <summary>Where the numbers came from: dataset, period, method.</summary>
         public string Provenance => m_Provenance;
         public bool IsValid => m_Months != null && m_Months.Length == 12;
-        /// <summary>Whether the profile carries the wind (item 6).</summary>
+        /// <summary>Whether the profile carries the wind.</summary>
         public bool HasWind => m_WindHourly != null && m_WindHourly.Length == 12 * 24;
 
         /// <summary>A month's own wind at a whole UTC hour, m/s: what <see cref="WindSpeed"/> gives then on the 15th.</summary>

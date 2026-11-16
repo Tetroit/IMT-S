@@ -12,14 +12,14 @@ namespace IMT.Thermal
         [SerializeField, Range(0, 1)] public float m_SolarAbsorptivity = 0.9f;
         [Tooltip("Where the two values come from: dataset, handbook table or measurement.")]
         [SerializeField, TextArea(1, 4)] public string m_Source;
-        [Tooltip("How the surface meets the air, which sets how strongly the wind cools or warms it (item 6). " +
+        [Tooltip("How the surface meets the air, which sets how strongly the wind cools or warms it. " +
                  "Objects stand in the wind; Ground and Vegetation are the land surface, by roughness and height. " +
                  "A road, square or car park is Ground/Paving. Sheet metal, glass and vehicles are Object/Thin: their " +
                  "back face loses heat too. Anything without a ThermalMaterial counts as Object/Masonry.")]
         [SerializeField] public ThermalSurfaceGroup m_SurfaceGroup = ThermalSurfaceGroup.Object;
 
-        // D-010's MVP: the values painted per texel. Either map is optional; without one, the values above
-        // hold for the whole object, exactly as before. A trim sheet is one material: the sheet's *_Thermal map,
+        // The values painted per texel. Either map is optional; without one, the values above
+        // hold for the whole object. A trim sheet is one material: the sheet's *_Thermal map,
         // its normal map if it has one, tiling 1 and offset 0 - the modules' own UVs address the strips.
         [Header("Maps (optional) - for a trim sheet, the sheet's")]
         [Tooltip("R = solar absorptivity, G = emissivity (8-14 um), both linear 0-1. Where set, replaces the two " +
@@ -129,7 +129,8 @@ namespace IMT.Thermal
             block.SetFloat(k_HistoryRow, ThermalSurfaceGroups.HistoryRow(m_SurfaceGroup));
 
             // Maps: a missing one is switched off, not faked - the shader skips it, so an object without
-            // maps renders exactly as before. The stand-in textures only keep the slots bound.
+            // maps renders from its uniform values and its geometry's normals alone. The stand-in textures only keep
+            // the slots bound.
             bool properties = m_PropertyMap != null;
             RenderTexture normals = ThermalNormals;
             block.SetTexture(k_PropertyMap, properties ? m_PropertyMap : Texture2D.whiteTexture);
@@ -178,9 +179,8 @@ namespace IMT.Thermal
 
         /// <summary>
         /// What would make a map's values step or shimmer as the camera moves, or null. Unity's default filter,
-        /// bilinear, switches mip levels in steps - level-of-detail jumping, the client's first priority (D-010, maps
-        /// at a distance). A map without mipmaps aliases instead. The normal map is exempt: its baked copy is
-        /// trilinear with its own mips, whatever the map's settings.
+        /// bilinear, switches mip levels in steps - level-of-detail jumping. A map without mipmaps aliases instead.
+        /// The normal map is exempt: its baked copy is trilinear with its own mips, whatever the map's settings.
         /// </summary>
         public static string DistanceProblem(Texture map)
         {

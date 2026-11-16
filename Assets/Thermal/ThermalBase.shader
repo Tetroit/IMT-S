@@ -6,8 +6,7 @@ Shader "Thermal/Base"
         _Temperature ("Temperature [K]", Float) = 300
         _SolarAbsorptivity ("SolarAbsorptivity", Range(0,1)) = 0.9
 
-        // D-010 MVP maps, set per object by ThermalObject. Off by default, so anything without them
-        // renders exactly as before.
+        // The thermal maps, set per object by ThermalObject. Off by default, so anything without them is unaffected.
         [NoScaleOffset] _ThermalPropertyMap ("Property Map (R absorptivity, G emissivity, linear)", 2D) = "white" {}
         _ThermalPropertyMapOn ("Use Property Map", Float) = 0
         // The thermal copy of a normal map (ThermalNormalBake): xyz as (n + 1) / 2, mips plain averages.
@@ -15,14 +14,14 @@ Shader "Thermal/Base"
         _ThermalNormalStrength ("Normal Map On (its strength is baked in)", Range(0,1)) = 0
         _ThermalNormalMipBias ("Normal Mip Bias", Float) = 0
         _ThermalMapST ("Map Tiling (xy) and Offset (zw)", Vector) = (1, 1, 0, 0)
-        // The surface group's wind numbers (item 6), set per draw by ThermalMaterial. The defaults are an Object's,
+        // The surface group's wind numbers, set per draw by ThermalMaterial. The defaults are an Object's,
         // so anything drawn without a ThermalMaterial - the override's own values - counts as one.
         _ThermalWindA ("Wind a (from the surface group)", Float) = 2.38
         _ThermalWindB ("Wind b (from the surface group)", Float) = 0.89
-        // 1 for a thin object's back face (item 5), set by ThermalMaterial from the surface group; 0 by default.
+        // 1 for a thin object's back face, set by ThermalMaterial from the surface group; 0 by default.
         _ThermalBackside ("Back side (thin objects)", Float) = 0
-        // The surface group's row in the stored heat's weights (item 5 step 2), set by ThermalMaterial; -1 for a group
-        // that stays steady state. 0, masonry's, by default, as for the wind numbers.
+        // The surface group's row in the stored heat's weights, set by ThermalMaterial; -1 for a group that stays
+        // steady state. 0, masonry's, by default, as for the wind numbers.
         _ThermalHistoryRow ("Stored heat row (from the surface group)", Float) = 0
     }
 
@@ -103,15 +102,15 @@ Shader "Thermal/Base"
 
                 // The normal map bends the normal everything below sees - the sun angle, the sky view and
                 // the sky's diffuse factor - while the shadow map keeps the geometry's. Both branches are
-                // per object: without a map an object takes exactly the path it always did.
+                // per object: an object without a map skips them.
                 float3 T = IN.tangentWS.xyz - N * dot(N, IN.tangentWS.xyz);    // Gram-Schmidt onto the surface
                 if (_ThermalNormalStrength > 0 && dot(T, T) > 1e-12)
                 {
                     // ThermalMaterial's baked copy: its texels the unit normals URP's UnpackNormalScale gave, the
                     // strength applied; its mips their plain averages, shorter than 1 where the normals covered
                     // disagree. Kept that way - no z rebuilt, no normalise: the sun on the mean normal is the mean
-                    // sun on the normals, so a relief's radiance holds as coarser mips take over (D-010, maps at a
-                    // distance). The sky view factor and the sky's diffuse factor take the same mean normal.
+                    // sun on the normals, so a relief's radiance holds as coarser mips take over. The sky view factor
+                    // and the sky's diffuse factor take the same mean normal.
                     float3 nTS = SAMPLE_TEXTURE2D_BIAS(_ThermalNormalMap, sampler_ThermalNormalMap,
                                                        IN.uv, _ThermalNormalMipBias).xyz * 2 - 1;
                     T = normalize(T);

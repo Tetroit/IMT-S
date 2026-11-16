@@ -11,14 +11,14 @@ using Debug = UnityEngine.Debug;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// Thermal → Normal Bake Check (D-010, maps at a distance): ThermalNormalBake against values worked out here, in
+    /// Thermal → Normal Bake Check (maps at a distance): ThermalNormalBake against values worked out here, in
     /// double precision. Normal maps of rows tilted 20 degrees down and up in turn and columns flat and tilted east in
     /// turn - asymmetric both ways, so a flip in either axis shows - imported as normal maps, baked on the GPU and read
     /// back at every mip level; each level must hold the plain means of the unit normals below it, to 16-bit precision.
     /// Two sizes: 64 x 64, and 96 x 40, whose odd levels average three texels at an edge. Then Unity's own 64 x 64
-    /// map, read as Thermal/Base read it until 2026-10-06 (z rebuilt from the averaged x and y), must miss those means
-    /// at the coarse levels, where it reads length 1: the failing case, next to the pass. Last, a 4096 x 4096 sheet,
-    /// timed - the size a trim sheet has.
+    /// map, read as Thermal/Base would read it without the bake (z rebuilt from the averaged x and y), must miss those
+    /// means at the coarse levels, where it reads length 1: the failing case, next to the pass. Last, a 4096 x 4096
+    /// sheet, timed - the size a trim sheet has.
     /// </summary>
     static class ThermalNormalBakeCheck
     {
@@ -44,7 +44,7 @@ namespace IMT.Thermal
             double coarsest = Verify(square, squarePixels, "64 x 64", Expect);
             Verify(odd, oddPixels, "96 x 40", Expect);
 
-            // The failing case: Unity's own map, read as the shader read it before the bake.
+            // The failing case: Unity's own map, read as the shader would read it without the bake.
             int missed = 0;
             double worst = 0;
             bool readable = true;
@@ -65,9 +65,9 @@ namespace IMT.Thermal
             string before = !readable
                 ? $"Unity's own normal map ({square.graphicsFormat}) cannot be read back, so the failing case is not shown"
                 : string.Format(CultureInfo.InvariantCulture,
-                    "Unity's own normal map read as before: {0} of {1} levels miss the mean normal's length, by up to " +
+                    "Unity's own normal map read without the bake: {0} of {1} levels miss the mean normal's length, by up to " +
                     "{2:0.000}{3}", missed, square.mipmapCount, worst,
-                    missed > 0 ? ", as they must" : " - the check cannot tell the bake from the old path");
+                    missed > 0 ? ", as they must" : " - the check cannot tell the bake from the unbaked read");
 
             string sheet = TimeSheet(4096);
 
@@ -238,7 +238,7 @@ namespace IMT.Thermal
             return result;
         }
 
-        // Unity's own normal map at level m, decoded as Thermal/Base did before the bake: x from alpha times red,
+        // Unity's own normal map at level m, decoded as Thermal/Base would without the bake: x from alpha times red,
         // y from green, z rebuilt - always unit length.
         static double[] ReadUnity(Texture2D map, int m)
         {

@@ -7,7 +7,7 @@ using UnityEngine.Rendering.Universal;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// The thermal renderer's pass for terrain (2026-11-02). Add it to the thermal renderer (Thermal_Renerer → Add
+    /// The thermal renderer's pass for terrain. Add it to the thermal renderer (Thermal_Renerer → Add
     /// Renderer Feature → Thermal Terrain Feature). Once per camera per frame it opens a pass into the camera's colour
     /// and depth, at the same point as the RenderObjects pass that draws the scene's renderers with Thermal/Base (so the
     /// two depth-test against each other), and hands its command buffer to whatever subscribed to <see cref="Draw"/>:

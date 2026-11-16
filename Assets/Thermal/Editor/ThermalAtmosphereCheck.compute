@@ -1,4 +1,4 @@
-// Thermal > Atmosphere Check's kernels (the atmosphere, step 4): ThermalAtmosphere.hlsl's ThermalAtmosphereAlong, the
+// Thermal > Atmosphere Check's kernels: ThermalAtmosphere.hlsl's ThermalAtmosphereAlong, the
 // table read Thermal/Base does, run on the GPU at given points. ThermalAtmosphereCheck.cs compares them with
 // ThermalAtmosphereTable.Lookup on the CPU, on a table whose entries encode their row, column and channel and on a table
 // the march built.
@@ -38,7 +38,7 @@ void Lookup(uint3 id : SV_DispatchThreadID)
     _PathOut[id.x] = path;
 }
 
-// The sky a surface reflects (step 5): SkyReflectedAt, the read ThermalSurfaceRadiance does, at given normals' world y.
+// The sky a surface reflects: SkyReflectedAt, the read ThermalSurfaceRadiance does, at given normals' world y.
 StructuredBuffer<float> _Normals;
 RWStructuredBuffer<float4> _SkyOut;
 

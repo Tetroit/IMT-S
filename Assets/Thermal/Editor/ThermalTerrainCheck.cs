@@ -9,7 +9,7 @@ using UnityEngine.Rendering.Universal;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// Thermal → Terrain Check (2026-11-02): Thermal/Terrain draws what Thermal/Base draws.
+    /// Thermal → Terrain Check: Thermal/Terrain draws what Thermal/Base draws.
     /// <list type="bullet">
     /// <item>The thermal renderer (Thermal_Renerer) has the Thermal Terrain Feature, and its RenderObjects pass draws the
     /// check's layer.</item>

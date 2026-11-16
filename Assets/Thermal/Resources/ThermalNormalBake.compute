@@ -1,7 +1,7 @@
-// ThermalNormalBake's two passes (D-010, maps at a distance). Decode: each texel of a normal map as the unit normal
-// URP's UnpackNormalScale gives, normalised - what Thermal/Base took from the map before the bake. Halve: each texel
-// the plain mean of the texels above it, NOT renormalised, so a coarse level keeps the mean normal's length. Each
-// writes its level twice: in float for the next Halve, and as (n + 1) / 2 into the baked copy's own mip.
+// ThermalNormalBake's two passes. Decode: each texel of a normal map as the unit normal URP's UnpackNormalScale gives,
+// normalised. Halve: each texel the plain mean of the texels above it, NOT renormalised, so a coarse level keeps the
+// mean normal's length. Each writes its level twice: in float for the next Halve, and as (n + 1) / 2 into the baked
+// copy's own mip.
 
 #pragma kernel Decode
 #pragma kernel Halve

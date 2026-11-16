@@ -6,8 +6,8 @@ namespace IMT.Thermal
 {
     /// <summary>
     /// The normal <see cref="ThermalEnvironment"/> settings, plus the clock and sun position read
-    /// straight from the component. Those used to be serialised fields, which wrote new values into
-    /// the scene file on every save even when nothing had been edited.
+    /// straight from the component. They are not serialised fields, which would write new values into
+    /// the scene file on every save even when nothing has been edited.
     /// </summary>
     [CustomEditor(typeof(ThermalEnvironment))]
     public class ThermalEnvironmentEditor : Editor
@@ -70,7 +70,7 @@ namespace IMT.Thermal
                 EditorGUILayout.LabelField("Sunrise / Sunset", Clock(day.sunrise) + " / " + Clock(day.sunset) + " UTC");
             }
 
-            // D-013: derived from air temperature and humidity, not set
+            // broadband sky emissivity: derived from air temperature and humidity, not set
             bool derived = !float.IsNaN(environment.BroadbandFlatEmissivity);
             EditorGUILayout.LabelField("Broadband Sky, Flat",
                 derived ? Fixed(environment.BroadbandFlatEmissivity) : "ClearSkyEmissivity not written yet");
@@ -84,7 +84,7 @@ namespace IMT.Thermal
             EditorGUILayout.LabelField("Diffuse Horizontal", Watts(light.diffuseHorizontal));
             EditorGUILayout.LabelField("Global Horizontal", Watts(light.globalHorizontal));
 
-            // stored heat (item 5 step 2): per group, H and the weight of now and of the oldest sample
+            // stored heat: per group, H and the weight of now and of the oldest sample
             ThermalSurfaceGroup[] groups = ThermalSurfaceGroups.HistoryGroups;
             for (int r = 0; r < groups.Length; r++)
             {

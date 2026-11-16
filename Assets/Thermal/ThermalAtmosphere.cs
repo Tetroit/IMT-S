@@ -5,17 +5,16 @@ using UnityEngine;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// The atmosphere's band tables (decision log, the atmosphere; baked 2026-10-27): per sub-band and gas, the
-    /// Planck-weighted transmission of a uniform path, from IMTNS/atmosphere/bake_atmosphere.py's .atmosphere file
-    /// (ThermalAtmosphereImporter). Four sub-bands cut at the absorbers, in wavenumber order: 14-12.5, 12.5-10.22,
-    /// 10.22-9.26 (ozone) and 9.26-8 µm, the edges on ThermalMath.BandIntegration's samples so the sub-bands' radiances
-    /// sum to the band's. HITRAN's lines with Roberts et al.'s (1976) water vapour continuum, licence-clean; the
-    /// citations are in <see cref="Provenance"/>.
-    /// The band model (step 3, Lucas's physics: ThermalMath.MarchRay) builds each path from these, step by step along
-    /// a ray from the camera; this class only holds and reads the tables.
-    /// Since 2026-11-03 (thermal-atmosphere/2, step 5) the tables reach 65 hPa and 210 K, and H2O comes split: "H2O
-    /// lines", its lines alone (no e axis), and the continuum on its own, <see cref="ContinuumTransmission"/>, read by
-    /// D = Σ f(T) e u along the path (<see cref="ContinuumFactor"/>).
+    /// The atmosphere's band tables: per sub-band and gas, the Planck-weighted transmission of a uniform path, from
+    /// bake_atmosphere.py's .atmosphere file (ThermalAtmosphereImporter). Four sub-bands cut at the absorbers, in
+    /// wavenumber order: 14-12.5, 12.5-10.22, 10.22-9.26 (ozone) and 9.26-8 µm, the edges on
+    /// ThermalMath.BandIntegration's samples so the sub-bands' radiances sum to the band's. HITRAN's lines with
+    /// Roberts et al.'s (1976) water vapour continuum, licence-clean; the citations are in <see cref="Provenance"/>.
+    /// The band model (ThermalMath.MarchRay) builds each path from these, step by step along a ray from the camera;
+    /// this class only holds and reads the tables.
+    /// The tables reach 65 hPa and 210 K, and H2O comes split: "H2O lines", its lines alone (no e axis), and the
+    /// continuum on its own, <see cref="ContinuumTransmission"/>, read by D = Σ f(T) e u along the path
+    /// (<see cref="ContinuumFactor"/>).
     /// </summary>
     public class ThermalAtmosphere : ScriptableObject
     {
@@ -133,7 +132,7 @@ namespace IMT.Thermal
         /// tables' grids, exactly as bake_atmosphere.lookup reads them. u ≤ 0 is an empty path: 1 in every sub-band.
         /// Below the first u entry (a path under ~0.3 m for H2O, ~1 m for CO2 and O3, ~6 m for CH4) the absorption
         /// falls linearly to 0, 1 − τ = (1 − τ(u_first)) u / u_first: the weak-line limit, where clamping to the first
-        /// entry cost up to 0.46 NETD at 0.1 m (decided 2026-10-29, IMTNS/atmosphere/path_options.py short).
+        /// entry cost up to 0.46 NETD at 0.1 m.
         /// <paramref name="result"/> takes <see cref="SubBands"/> values.
         /// </summary>
         public void Transmission(int gas, double u, double pressureHPa, double temperatureK, double partialAtm,

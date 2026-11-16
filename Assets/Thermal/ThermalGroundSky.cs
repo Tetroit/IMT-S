@@ -5,8 +5,7 @@ using UnityEngine;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// The sky a surface reflects (the atmosphere's step 5, decided 2026-11-10; measured with
-    /// IMTNS/atmosphere/sky_reflect.py): per sub-band, R_k(N.y), what a Lambertian surface reflects of the sky above the
+    /// The sky a surface reflects: per sub-band, R_k(N.y), what a Lambertian surface reflects of the sky above the
     /// horizon, by its normal's world y. Every surface is taken to stand on the ground.
     /// <list type="bullet">
     /// <item>The ground's sky: <see cref="Rows"/> directions, sin(elevation) = v², v even from 0 (the horizon) to 1 (the
@@ -128,7 +127,7 @@ namespace IMT.Thermal
         /// <summary>What the table in the texture was built for (valid when <see cref="HasTable"/>).</summary>
         public AtmosphereAir BuiltAir => m_Built;
 
-        /// <summary>True while ThermalMath.MarchSky or SkyReflected is not written.</summary>
+        /// <summary>True while ThermalMath.MarchSky or SkyReflected throws NotImplementedException.</summary>
         public bool IsPlaceholder => m_NotWritten;
 
         public Texture2D Table => m_Table;
@@ -232,7 +231,7 @@ namespace IMT.Thermal
             {
                 name = "ThermalSkyReflected",
                 // As the atmosphere's table: never saved, destroyed by Dispose, read with Load and blended in the
-                // shader, never filtered by the hardware (whose 8-bit weights flickered the LUT, item 10).
+                // shader, never filtered by the hardware (whose 8-bit weights flickered the LUT).
                 hideFlags = HideFlags.HideAndDontSave,
                 filterMode = FilterMode.Point,
                 wrapMode = TextureWrapMode.Clamp,
