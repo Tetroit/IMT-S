@@ -57,13 +57,9 @@ float ThermalRadianceAtCamera(ThermalPixel p)
     float4 surfaceRadiance = ThermalSubBandRadiance(surfaceTemperature);
 
     float4 La = _ThermalAirSubBandRadiance;     // the same for every pixel: once per frame, on the CPU
-#if THERMAL_SKY_REFLECTED
-    // Step 5: what lies below the horizon at the air's radiance, and the sky above it per sub-band,
-    // SkyReflectedAt(N.y) (ThermalAtmosphere.hlsl), in place of the grey skyD.x * La. Lucas's line.
+    // What a surface reflects (step 5): what lies below the horizon at the air's radiance, and the ground's sky above
+    // it per sub-band by the normal's world y (SkyReflectedAt, ThermalAtmosphere.hlsl).
     float4 reflected = (1 - F) * La + SkyReflectedAt(N.y);
-#else
-    float4 reflected = (1 - F) * La + skyD.x * La;
-#endif
 
     // What leaves the surface towards the camera: its own emission and what it reflects.
     float4 leaving = surfaceRadiance * surf.emissivity + (1 - surf.emissivity) * reflected;

@@ -16,8 +16,8 @@ namespace IMT.Thermal
     /// </list>
     /// For an emissivity 0.1 surface the rows and Simpson's rule cost 0.28 NETD, the table read linearly 0.10; the band
     /// model's own error is 0.2–2.7. The table depends on the air alone, not the camera: it is built off the main
-    /// thread when the air has moved since the last build began, and swapped in whole. Until MarchSky and SkyReflected
-    /// are written the texture stays 0, and the shader keeps today's grey sky (THERMAL_SKY_REFLECTED 0).
+    /// thread when the air has moved since the last build began, and swapped in whole. Until the first table is taken
+    /// the texture is 0: surfaces reflect no sky above the horizon.
     /// </summary>
     public sealed class ThermalGroundSky : IDisposable
     {
@@ -195,7 +195,7 @@ namespace IMT.Thermal
             {
                 m_NotWritten = true;
                 Debug.LogWarning("[Thermal] ThermalMath.MarchSky or SkyReflected is not written yet, so the sky's " +
-                                 "reflection table stays 0 (the shader keeps today's grey sky until THERMAL_SKY_REFLECTED)");
+                                 "reflection table stays 0 (surfaces reflect no sky above the horizon)");
                 return;
             }
             if (!m_Warned)
