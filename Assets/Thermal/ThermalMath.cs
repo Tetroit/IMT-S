@@ -585,15 +585,28 @@ namespace IMT.Thermal
             ozone = os;
         }
 
-        // The march to the top (step 5, decided 2026-11-10): the earth's radius, and above the ceiling one step per
-        // layer, 1 km thick to 25 km and 2.5 km to the top (m above the ground).
+        // The march to the top: the earth's radius, and above the ceiling one step per layer (m above the ground),
+        // graded: 50 m thick to 4 km, 100 m to 6 km, 250 m to 12 km, 1 km to 25 km and 2.5 km to the top. A ray
+        // leaving a high camera nearly level runs longest through the layers just above the ceiling, mostly near their
+        // bottoms; 1 km layers there, each at its middle's air, put a 2000 m camera's sky 5.7 NETD too dark near the
+        // horizon, 57 at 3 km. Graded, within 0.04 NETD of 25 m layers to 2000 m and 0.06 to 2500 m.
         public const double EarthRadius = 6371000; // m
         public static readonly double[] SkyLayers =
+            Layers(AtmosphereCeiling, (4000, 50), (6000, 100), (12000, 250), (25000, 1000), (AtmosphereTop, 2500));
+
+        // Layer boundaries from the bottom, each part (to, thickness) up to its top: bottom + i thickness, exact.
+        static double[] Layers(double bottom, params (double to, double thickness)[] parts)
         {
-            3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 11000, 12000, 13000, 14000, 15000, 16000, 17000, 18000,
-            19000, 20000, 21000, 22000, 23000, 24000, 25000, 27500, 30000, 32500, 35000, 37500, 40000, 42500, 45000,
-            47500, 50000,
-        };
+            var z = new System.Collections.Generic.List<double> { bottom };
+            foreach (var (to, thickness) in parts)
+            {
+                double from = z[z.Count - 1];
+                int n = (int)Math.Round((to - from) / thickness);
+                for (int i = 1; i <= n; i++)
+                    z.Add(from + i * thickness);
+            }
+            return z.ToArray();
+        }
 
         /// <summary>
         /// The atmosphere, step 5: the sky arriving at <paramref name="heightM"/> above the ground (0 to
