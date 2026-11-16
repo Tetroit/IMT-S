@@ -172,7 +172,18 @@ namespace IMT.Thermal
                     "{{\"air_K\":{0:R},\"dew_point_K\":{1:R},\"altitude_m\":{2:R},\"ozone\":{3:R},\"summer\":{4:R}",
                     a.airTemperatureK, a.dewPointK, a.altitudeM, a.ozone, a.summer) + "}";
             }
-            return "{" + camera + ",\"atmosphere_table\":" + atmosphere + ",\"sky_reflected\":" + reflected + "}";
+            // The camera's own sky (Thermal/Sky): the air its table was built for; null until one is.
+            ThermalCameraSky cameraSky = m_Environment != null ? m_Environment.CameraSky : null;
+            string seen = "null";
+            if (cameraSky != null && cameraSky.HasTable)
+            {
+                AtmosphereAir a = cameraSky.BuiltAir;
+                seen = string.Format(CultureInfo.InvariantCulture,
+                    "{{\"air_K\":{0:R},\"dew_point_K\":{1:R},\"altitude_m\":{2:R},\"ozone\":{3:R},\"summer\":{4:R}",
+                    a.airTemperatureK, a.dewPointK, a.altitudeM, a.ozone, a.summer) + "}";
+            }
+            return "{" + camera + ",\"atmosphere_table\":" + atmosphere + ",\"sky_reflected\":" + reflected +
+                   ",\"camera_sky\":" + seen + "}";
         }
     }
 }

@@ -134,6 +134,8 @@ namespace IMT.Thermal
         [NonSerialized] ThermalAtmosphereTable m_AtmosphereTable;
         // The sky a surface reflects (step 5), from the ground's sky, built off the main thread when the air moves.
         [NonSerialized] ThermalGroundSky m_GroundSky;
+        // The camera's own sky (Thermal/Sky), over the camera's height, built off the main thread when the air moves.
+        [NonSerialized] ThermalCameraSky m_CameraSky;
 
         [NonSerialized] Texture2D m_SkyView;      // R: sky emissivity by sqrt(direction.y)
         [NonSerialized] Texture2D m_SkyDiffuse;   // RG: in-band, broadband diffuse factor by N.y
@@ -296,6 +298,9 @@ namespace IMT.Thermal
         /// <summary>The sky's reflection table for the shader, or null before the first push.</summary>
         public ThermalGroundSky GroundSky => m_GroundSky;
 
+        /// <summary>The camera's sky table for the shader, or null before the first push.</summary>
+        public ThermalCameraSky CameraSky => m_CameraSky;
+
         /// <summary>How long ago each stored-heat sample is, seconds; the first, 0, is now.</summary>
         public static IReadOnlyList<double> HistoryLagSeconds => k_HistoryLags;
 
@@ -341,6 +346,8 @@ namespace IMT.Thermal
             m_AtmosphereTable = null;
             m_GroundSky?.Dispose();
             m_GroundSky = null;
+            m_CameraSky?.Dispose();
+            m_CameraSky = null;
             DestroyTable(ref m_SkyView);
             DestroyTable(ref m_SkyDiffuse);
             m_SkyViewData = m_SkyDiffuseData = null;
@@ -888,6 +895,8 @@ namespace IMT.Thermal
                 m_AtmosphereTable = new ThermalAtmosphereTable();
             if (m_GroundSky == null)
                 m_GroundSky = new ThermalGroundSky();
+            if (m_CameraSky == null)
+                m_CameraSky = new ThermalCameraSky();
             AtmosphereAir air = AtmosphereAirAt(utc, site);
             Camera camera = m_Camera != null ? m_Camera : Camera.main;
             if (camera != null && m_LutRadiance != null)
@@ -901,9 +910,13 @@ namespace IMT.Thermal
                 m_AtmosphereTable.Update(m_Atmosphere, inputs, m_LutRadiance);
             }
             if (m_LutRadiance != null)
+            {
                 m_GroundSky.Update(m_Atmosphere, air, m_LutRadiance);
+                m_CameraSky.Update(m_Atmosphere, air, m_LutRadiance);
+            }
             m_AtmosphereTable.Push();
             m_GroundSky.Push();
+            m_CameraSky.Push();
         }
 
         /// <summary>

@@ -206,7 +206,8 @@ namespace IMT.Thermal
             }
         }
 
-        static bool Moved(AtmosphereAir a, AtmosphereAir b)
+        // Also the camera's sky's (ThermalCameraSky): there each step moves a sky pixel by ~0.05 NETD at most.
+        internal static bool Moved(AtmosphereAir a, AtmosphereAir b)
         {
             return Math.Abs(a.airTemperatureK - b.airTemperatureK) >= k_AirStep ||
                    Math.Abs(a.dewPointK - b.dewPointK) >= k_DewStep ||
