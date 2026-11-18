@@ -52,7 +52,7 @@ float4 SkyReflectedAt(float normalY)
 // The camera's own sky (ThermalCameraSky): per sub-band, the sky seen from a height along a direction, the table over
 // the camera's height (y, every _ThermalCameraSkyParams.z m) by direction (x, sin(elevation) = w^3, w even).
 Texture2D<float4> _ThermalCameraSky;
-float4 _ThermalCameraSkyParams;   // x: rows, y: heights, z: metres between heights
+float4 _ThermalCameraSkyParams;   // x: rows, y: heights, z: metres between heights, w: 1 once a table is built
 
 // The sky along a normalised world direction from heightM above the ground, W/m²/sr per sub-band. Read exactly: the
 // four neighbouring entries loaded unfiltered and blended in float; ThermalCameraSky.Lookup reads them the same way on

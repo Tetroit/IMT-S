@@ -17,7 +17,8 @@ namespace IMT.Thermal
     /// </list>
     /// One RGBAFloat texture, <see cref="Rows"/> wide and <see cref="Heights"/> tall, the sub-bands in RGBA
     /// (ThermalMath.SubBandEdges' order). Below the horizon the read takes the horizon's row (a curved earth shows sky
-    /// down to ~1° below the horizon from 900 m). Until the first table is taken the texture is 0.
+    /// down to ~1° below the horizon from 900 m). Until the first table is taken - and with no atmosphere none is -
+    /// Thermal/Sky draws the grey sky in its place (<see cref="Push"/>).
     /// </summary>
     public sealed class ThermalCameraSky : IDisposable
     {
@@ -43,8 +44,9 @@ namespace IMT.Thermal
         /// <summary>The camera's height of row <paramref name="i"/> of heights, m above the ground.</summary>
         public static double HeightOf(int i) => i * HeightStep;
 
-        /// <summary>The layout for the shader: x rows, y heights, z metres between heights.</summary>
-        public static Vector4 Params => new Vector4(Rows, Heights, (float)HeightStep, 0);
+        /// <summary>The layout for the shader: x rows, y heights, z metres between heights, w 1: a table is bound.
+        /// </summary>
+        public static Vector4 Params => new Vector4(Rows, Heights, (float)HeightStep, 1);
 
         /// <summary>
         /// Fills <paramref name="table"/> ([(height * Rows + row) * 4 + sub-band], W/m²/sr), one MarchSky per height
@@ -190,7 +192,7 @@ namespace IMT.Thermal
             if (problem == k_NotWritten)
             {
                 m_NotWritten = true;
-                Debug.LogWarning("[Thermal] ThermalMath.MarchSky is not written yet, so the camera's sky table stays 0");
+                Debug.LogWarning("[Thermal] ThermalMath.MarchSky is not written yet, so Thermal/Sky draws the grey sky");
                 return;
             }
             if (!m_Warned)
@@ -201,12 +203,17 @@ namespace IMT.Thermal
             }
         }
 
-        /// <summary>Binds the texture and its layout as shader globals.</summary>
+        /// <summary>
+        /// Binds the texture and its layout as shader globals, the layout's w 0 until a built table is taken: until
+        /// then SkyRadiance (ThermalCommon.hlsl) draws the grey sky.
+        /// </summary>
         public void Push()
         {
             EnsureTexture();
+            Vector4 layout = Params;
+            layout.w = m_HasBuilt ? 1 : 0;
             Shader.SetGlobalTexture(Ids.Table, m_Table);
-            Shader.SetGlobalVector(Ids.Params, Params);
+            Shader.SetGlobalVector(Ids.Params, layout);
         }
 
         void EnsureTexture()
