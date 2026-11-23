@@ -1,0 +1,149 @@
+// Thermal > Latent Heat Check's kernels: ThermalPhysics.hlsl's latent heat, run on the GPU on cases with known answers.
+// The cases and the answers are in ThermalLatentCheck.cs; every case is a row of floats in _In, _Stride floats apart.
+//
+// They need ThermalSurface.vapourDay and .vapourNight, ThermalEnvironment.vapourPressure,
+// float SaturationVapourPressure(float T), float VapourConductance(float vapourDay, float vapourNight,
+// float globalHorizontal) and float LatentHeat(float T, float vapourPressure, float conductance, float h), and the
+// balance with them (MakeBalance, MakeHistoryBalance, SurfaceTemperature). Until ThermalPhysics.hlsl defines
+// THERMAL_PHYSICS_LATENT they compile empty, and Written reports 0.
+
+#pragma kernel Written
+#pragma kernel Saturation
+#pragma kernel Conductance
+#pragma kernel Latent
+#pragma kernel Balance
+#pragma kernel History
+
+#include "../ThermalPhysics.hlsl"
+
+#define HISTORY_SURFACE_FLOATS 11
+#define HISTORY_SAMPLE_FLOATS 9
+
+uint _Count;
+uint _Stride;
+StructuredBuffer<float> _In;
+RWStructuredBuffer<float> _Out;
+
+[numthreads(1, 1, 1)]
+void Written(uint3 id : SV_DispatchThreadID)
+{
+#if defined(THERMAL_PHYSICS_LATENT)
+    _Out[0] = 1;
+#else
+    _Out[0] = 0;
+#endif
+}
+
+[numthreads(64, 1, 1)]
+void Saturation(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Count)
+        return;
+#if defined(THERMAL_PHYSICS_LATENT)
+    _Out[id.x] = SaturationVapourPressure(_In[id.x * _Stride]);
+#endif
+}
+
+[numthreads(64, 1, 1)]
+void Conductance(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Count)
+        return;
+#if defined(THERMAL_PHYSICS_LATENT)
+    uint o = id.x * _Stride;
+    _Out[id.x] = VapourConductance(_In[o], _In[o + 1], _In[o + 2]);
+#endif
+}
+
+[numthreads(64, 1, 1)]
+void Latent(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Count)
+        return;
+#if defined(THERMAL_PHYSICS_LATENT)
+    uint o = id.x * _Stride;
+    _Out[id.x] = LatentHeat(_In[o], _In[o + 1], _In[o + 2], _In[o + 3]);
+#endif
+}
+
+// A row: nx ny nz alpha eps skyView sunVis skyDiffuseBroadband windA windB; airT windSpeed dni dhi ghi albedo sx sy sz;
+// vapourDay vapourNight vapourPressure.
+[numthreads(64, 1, 1)]
+void Balance(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Count)
+        return;
+#if defined(THERMAL_PHYSICS_LATENT)
+    uint o = id.x * _Stride;
+
+    // Zeroed first: a field added later that the check does not know reads 0, not garbage.
+    ThermalSurface s = (ThermalSurface)0;
+    s.solarAbsorptivity   = _In[o + 3];
+    s.emissivity          = _In[o + 4];
+    s.skyViewFactor       = _In[o + 5];
+    s.sunVisibility       = _In[o + 6];
+    s.skyDiffuseBroadband = _In[o + 7];
+    s.windA               = _In[o + 8];
+    s.windB               = _In[o + 9];
+    s.vapourDay           = _In[o + 19];
+    s.vapourNight         = _In[o + 20];
+
+    ThermalEnvironment e = (ThermalEnvironment)0;
+    e.airTemperature    = _In[o + 10];
+    e.windSpeed         = _In[o + 11];
+    e.directNormal      = _In[o + 12];
+    e.diffuseHorizontal = _In[o + 13];
+    e.globalHorizontal  = _In[o + 14];
+    e.groundAlbedo      = _In[o + 15];
+    e.sunDirection      = float3(_In[o + 16], _In[o + 17], _In[o + 18]);
+    e.vapourPressure    = _In[o + 21];
+
+    EnergyBalance b = MakeBalance(float3(_In[o], _In[o + 1], _In[o + 2]), s, e);
+    _Out[id.x] = SurfaceTemperature(b);
+#endif
+}
+
+// A row: nx ny nz alpha eps skyView sunVis skyDiffuseBroadband windA windB albedo; per sample sx sy sz dni dhi ghi airT
+// windSpeed weight; then vapourDay vapourNight vapourPressure.
+[numthreads(64, 1, 1)]
+void History(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Count)
+        return;
+#if defined(THERMAL_PHYSICS_LATENT)
+    uint o = id.x * _Stride;
+    uint v = o + HISTORY_SURFACE_FLOATS + THERMAL_HISTORY_SAMPLES * HISTORY_SAMPLE_FLOATS;
+
+    ThermalSurface s = (ThermalSurface)0;
+    s.solarAbsorptivity   = _In[o + 3];
+    s.emissivity          = _In[o + 4];
+    s.skyViewFactor       = _In[o + 5];
+    s.sunVisibility       = _In[o + 6];
+    s.skyDiffuseBroadband = _In[o + 7];
+    s.windA               = _In[o + 8];
+    s.windB               = _In[o + 9];
+    s.vapourDay           = _In[v];
+    s.vapourNight         = _In[v + 1];
+
+    ThermalHistory h;
+    [unroll]
+    for (int k = 0; k < THERMAL_HISTORY_SAMPLES; k++)
+    {
+        uint p = o + HISTORY_SURFACE_FLOATS + k * HISTORY_SAMPLE_FLOATS;
+        ThermalEnvironment e = (ThermalEnvironment)0;
+        e.sunDirection      = float3(_In[p], _In[p + 1], _In[p + 2]);
+        e.directNormal      = _In[p + 3];
+        e.diffuseHorizontal = _In[p + 4];
+        e.globalHorizontal  = _In[p + 5];
+        e.airTemperature    = _In[p + 6];
+        e.windSpeed         = _In[p + 7];
+        e.groundAlbedo      = _In[o + 10];
+        e.vapourPressure    = _In[v + 2];
+        h.past[k] = e;
+        h.weight[k] = _In[p + 8];
+    }
+
+    EnergyBalance b = MakeHistoryBalance(float3(_In[o], _In[o + 1], _In[o + 2]), s, h);
+    _Out[id.x] = SurfaceTemperature(b);
+#endif
+}
