@@ -78,7 +78,7 @@ namespace IMT.Thermal
         /// Temporary: true once ThermalPhysics.hlsl computes latent heat (THERMAL_PHYSICS_LATENT). While false every
         /// group's vapour conductance reads 0, so the stored heat's H and every frame stay as they are.
         /// </summary>
-        public static readonly bool Evaporates = false;
+        public static readonly bool Evaporates = true;
 
         /// <summary>The night's vapour conductance where stomata close in the dark, m/s: a surface resistance of
         /// 2000 s/m.</summary>
