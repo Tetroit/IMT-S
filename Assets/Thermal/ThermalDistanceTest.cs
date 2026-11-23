@@ -60,7 +60,7 @@ namespace IMT.Thermal
         void Draw(Mesh mesh, int column, float row, ThermalMaterial material, float tiling, MaterialPropertyBlock block)
         {
             // Refilled every frame, so an edit to a material shows at once. The tiling multiplies the material's own.
-            material.WriteTo(block);
+            material.ApplyTo(block);
             block.SetVector(ThermalMaterial.k_MapST, new Vector4(tiling * material.m_Tiling.x, tiling * material.m_Tiling.y,
                                                                  material.m_Offset.x, material.m_Offset.y));
             // Columns centred on the backdrop; a quad faces its own -z, so the standoff is towards the viewer.

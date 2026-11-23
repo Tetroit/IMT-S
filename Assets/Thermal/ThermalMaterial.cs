@@ -77,7 +77,7 @@ namespace IMT.Thermal
                 if (m_Block == null)
                 {
                     m_Block = new MaterialPropertyBlock();
-                    WriteTo(m_Block);
+                    ApplyTo(m_Block);
                 }
                 return m_Block;
             }
@@ -120,7 +120,7 @@ namespace IMT.Thermal
         }
 
         /// <summary>Everything the thermal shader reads from a material, into <paramref name="block"/>.</summary>
-        public void WriteTo(MaterialPropertyBlock block)
+        public void ApplyTo(MaterialPropertyBlock block)
         {
             block.SetFloat(k_Emissivity, m_Emissivity);
             block.SetFloat(k_SolarAbsorptivity, m_SolarAbsorptivity);

@@ -3,22 +3,22 @@ using UnityEngine;
 
 namespace ProceduralGeneration.Editor
 {
-    [CustomEditor(typeof(GeometryContext))] 
-    public class GeometryConfigEditor : UnityEditor.Editor
+    [CustomEditor(typeof(TerrainConfig))]
+    public class TerrainConfigEditor : UnityEditor.Editor
     {
         public override void OnInspectorGUI()
         {
             base.OnInspectorGUI();
-            GeometryContext geometryContext = (GeometryContext)target;
+            TerrainConfig terrainConfig = (TerrainConfig)target;
             if (GUILayout.Button("Set Origin to context"))
             {
                 serializedObject.Update();
 
-                Undo.RecordObject(geometryContext, "Set Geometry Origin");
+                Undo.RecordObject(terrainConfig, "Set Geometry Origin");
 
-                geometryContext.SetOriginAtContextReference();
+                terrainConfig.SetOriginAtContextReference();
 
-                EditorUtility.SetDirty(geometryContext);
+                EditorUtility.SetDirty(terrainConfig);
 
                 serializedObject.ApplyModifiedProperties();
             }

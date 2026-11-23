@@ -5,20 +5,22 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 #endif
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace ProceduralGeneration
 {
     public class HouseGenerator : MonoBehaviour
     {
         [SerializeField] private SatContext.SatContext _satContext;
-        [SerializeField] private GeometryContext _geometryContext;
+        [SerializeField] private TerrainConfig _terrainConfig;
 
         [Header("Detection")]
         [Tooltip("Segmentation id of building pixels (\"building\" class).")]
         [SerializeField] private int _buildingSegID = 8;
-        [Tooltip("Houses with fewer pixels than this are discarded as noise.")]
-        [Min(1)]
-        [SerializeField] private int _minPixels = 20;
+        [Tooltip("Houses with a smaller area than this, in square metres, are discarded as noise.")]
+        [Min(0f)]
+        [FormerlySerializedAs("_minPixels")]
+        [SerializeField] private float _minArea = 20f;
         [Tooltip("Diagonal pixels count as adjacent (8-connectivity), otherwise only edges do (4-connectivity).")]
         [SerializeField] private bool _diagonalAdjacency = false;
 
@@ -27,19 +29,21 @@ namespace ProceduralGeneration
         [SerializeField] private ProceduralBuildingDrawer _buildingPrefab;
         [Tooltip("Floor count per building including the roof floor, both ends inclusive.")]
         [SerializeField] private Vector2Int _floorRange = new Vector2Int(2, 3);
+        [Tooltip("Seed of the floor counts and building drawer seeds, same seed and houses give the same buildings.")]
         [SerializeField] private int _seed = 0;
         // Serialized, unlike the houses, so the buildings can still be destroyed after a domain reload.
         [SerializeField, HideInInspector] private List<ProceduralBuildingDrawer> _buildings = new List<ProceduralBuildingDrawer>();
 
         [Header("Gizmos")]
         [SerializeField] private Color _gizmoColor = new Color(0.9f, 0.2f, 0.15f);
-        [Tooltip("Height of the drawn boxes, in Unity units.")]
+        [Tooltip("Height of the drawn boxes, in metres.")]
         [Min(0f)]
         [SerializeField] private float _gizmoHeight = 5f;
 
         /// <summary>
         /// Oriented bounding box of one house, in Unity space. The box sits on <see cref="center"/>.y.
         /// </summary>
+        [Serializable]
         public struct House
         {
             public Vector3 center;
@@ -87,28 +91,53 @@ namespace ProceduralGeneration
             }
             return false;
         }
+
         /// <summary>
-        /// Splits building pixels into connected components, discards the ones smaller than <see cref="_minPixels"/>
+        /// Points the generator at the given sources, used by <see cref="TerrainGenerator.RunPipeline"/>.
+        /// </summary>
+        /// <returns>True if anything changed.</returns>
+        public bool BindSources(SatContext.SatContext satContext, TerrainConfig terrainConfig, int seed)
+        {
+            bool changed = _satContext != satContext || _terrainConfig != terrainConfig || _seed != seed;
+            _satContext = satContext;
+            _terrainConfig = terrainConfig;
+            _seed = seed;
+            return changed;
+        }
+
+        /// <summary>
+        /// Replaces the houses, e.g. with ones loaded from a cache instead of <see cref="FindHouses"/>.
+        /// </summary>
+        public void SetHouses(IEnumerable<House> houses)
+        {
+            _houses.Clear();
+            _houses.AddRange(houses);
+            _gizmoLines = null;
+        }
+
+        /// <summary>
+        /// Splits building pixels into connected components, discards the ones smaller than <see cref="_minArea"/>
         /// and fits an oriented bounding box to each remaining one with PCA.
         /// </summary>
-        public void FindHouses()
+        /// <returns>False if the inputs are missing.</returns>
+        public bool FindHouses()
         {
             if (_satContext == null)
             {
                 Logger.Logger.LogError($"Sat context is null", "ProcGen", this);
-                return;
+                return false;
             }
-            if (_geometryContext == null)
+            if (_terrainConfig == null)
             {
-                Logger.Logger.LogError($"Geometry context is null", "ProcGen", this);
-                return;
+                Logger.Logger.LogError($"Terrain config is null", "ProcGen", this);
+                return false;
             }
             var segmentation = _satContext.segmentationImage;
             // Image data is not serialized, it is gone after a domain reload.
             if (segmentation == null || segmentation.data == null)
             {
                 Logger.Logger.LogError($"Segmentation image is not loaded", "ProcGen", this);
-                return;
+                return false;
             }
             var heightmap = _satContext.heightmapImage;
             bool hasHeightmap = heightmap != null && heightmap.data != null && heightmap.shape != null && heightmap.shape.Length >= 2;
@@ -119,10 +148,13 @@ namespace ProceduralGeneration
             int imageHeight = segmentation.height;
 
             // Same pixel -> world mapping as TerrainGenerator.CreateMeshForContext.
-            double[] bounds = _satContext.GetWorldSpaceBounds(_geometryContext.origin);
+            double[] bounds = _satContext.GetWorldSpaceBounds(_terrainConfig.origin);
             double pixelSizeX = (bounds[2] - bounds[0]) / imageWidth;
             double pixelSizeY = (bounds[3] - bounds[1]) / imageHeight;
-            float heightScale = _geometryContext.GetMeterScale();
+            float heightScale = _terrainConfig.GetMeterScale();
+            // Tiles of different zoom have different pixel sizes, so the minimum area is in square metres.
+            double pixelArea = pixelSizeX * pixelSizeY * _terrainConfig.scale * _terrainConfig.scale / ((double)heightScale * heightScale);
+            int minPixels = Math.Max(1, (int)Math.Ceiling(_minArea / pixelArea));
 
             int[] offsetsX = _diagonalAdjacency ? new[] { 1, -1, 0, 0, 1, 1, -1, -1 } : new[] { 1, -1, 0, 0 };
             int[] offsetsY = _diagonalAdjacency ? new[] { 0, 0, 1, -1, 1, -1, 1, -1 } : new[] { 0, 0, 1, -1 };
@@ -160,7 +192,7 @@ namespace ProceduralGeneration
                     }
                 }
 
-                if (pixels.Count < _minPixels)
+                if (pixels.Count < minPixels)
                 {
                     discarded++;
                     continue;
@@ -173,22 +205,23 @@ namespace ProceduralGeneration
                 {
                     // Image y goes down so unity z goes negative.
                     center = new Vector3(
-                        (float)((bounds[0] + center.x * pixelSizeX) * _geometryContext.scale),
+                        (float)((bounds[0] + center.x * pixelSizeX) * _terrainConfig.scale),
                         height,
-                        (float)((bounds[3] - center.y * pixelSizeY) * _geometryContext.scale)),
+                        (float)((bounds[3] - center.y * pixelSizeY) * _terrainConfig.scale)),
                     // Flipping y turns the image's clockwise angle into Unity's clockwise-from-above yaw,
                     // yaw a maps local x to (cos a, 0, -sin a), which is the image axis (cos a, sin a) with y flipped.
                     rotation = Quaternion.Euler(0, angle * Mathf.Rad2Deg, 0),
                     size = new Vector2(
-                        (float)(size.x * pixelSizeX * _geometryContext.scale),
-                        (float)(size.y * pixelSizeY * _geometryContext.scale)),
+                        (float)(size.x * pixelSizeX * _terrainConfig.scale),
+                        (float)(size.y * pixelSizeY * _terrainConfig.scale)),
                     pixelCount = pixels.Count,
                 });
             }
 
             _gizmoLines = null;
 
-            Logger.Logger.Log($"Found {_houses.Count.ToString()} houses, discarded {discarded.ToString()} smaller than {_minPixels} pixels", "ProcGen");
+            Logger.Logger.Log($"Found {_houses.Count.ToString()} houses, discarded {discarded.ToString()} smaller than {_minArea} m² ({minPixels.ToString()} pixels)", "ProcGen");
+            return true;
         }
 
         /// <summary>
@@ -267,9 +300,9 @@ namespace ProceduralGeneration
                 Logger.Logger.LogError($"Building prefab is null", "ProcGen", this);
                 return;
             }
-            if (_geometryContext == null)
+            if (_terrainConfig == null)
             {
-                Logger.Logger.LogError($"Geometry context is null", "ProcGen", this);
+                Logger.Logger.LogError($"Terrain config is null", "ProcGen", this);
                 return;
             }
             if (_houses.Count == 0)
@@ -281,7 +314,7 @@ namespace ProceduralGeneration
             DestroyBuildings();
 
             // Building modules are in metres, the scale brings them to Unity units so the box size is passed in metres.
-            float meterScale = _geometryContext.GetMeterScale();
+            float meterScale = _terrainConfig.GetMeterScale();
             // Own generator, the drawers reseed UnityEngine.Random on every rebuild.
             var random = new System.Random(_seed);
             int minFloors = Mathf.Max(1, Mathf.Min(_floorRange.x, _floorRange.y));
@@ -354,12 +387,12 @@ namespace ProceduralGeneration
             {
                 _gizmoLines = new Vector3[_houses.Count * 24];
                 var corners = new Vector3[8];
+                Vector3 up = Vector3.up * (_terrainConfig != null ? _gizmoHeight * _terrainConfig.GetMeterScale() : _gizmoHeight);
                 for (int i = 0; i < _houses.Count; i++)
                 {
                     House house = _houses[i];
                     Vector3 halfX = house.rotation * Vector3.right * (house.size.x / 2);
                     Vector3 halfZ = house.rotation * Vector3.forward * (house.size.y / 2);
-                    Vector3 up = Vector3.up * _gizmoHeight;
                     // Bottom ring 0-3, top ring 4-7.
                     corners[0] = house.center - halfX - halfZ;
                     corners[1] = house.center + halfX - halfZ;
