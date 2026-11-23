@@ -111,6 +111,7 @@ namespace IMT.Thermal
         static readonly int k_GlobalHorizontal = Shader.PropertyToID("_ThermalGlobalHorizontalIrradiance");
         static readonly int k_GroundAlbedo = Shader.PropertyToID("_ThermalGroundAlbedo");
         static readonly int k_WindSpeed = Shader.PropertyToID("_ThermalWindSpeed");
+        static readonly int k_VapourPressure = Shader.PropertyToID("_ThermalVapourPressure");
 
         // The sky tables. They hold dimensionless emissivities, so the diurnal air temperature never
         // forces a rebake - only an emissivity setting does. View is spaced evenly in sqrt(direction.y),
@@ -187,6 +188,7 @@ namespace IMT.Thermal
         [NonSerialized] readonly Vector4[] m_HistoryWeightRows = new Vector4[2 * ThermalSurfaceGroups.HistoryGroups.Length];
         [NonSerialized] readonly double[] m_DayAir = new double[k_HistoryHours];
         [NonSerialized] readonly double[] m_DayWind = new double[k_HistoryHours];
+        [NonSerialized] readonly double[] m_DayGlobal = new double[k_HistoryHours];
         [NonSerialized] bool m_HistoryMissing;
         [NonSerialized] bool m_WarnedHistory;
 
@@ -256,6 +258,24 @@ namespace IMT.Thermal
 
         /// <summary>Relative humidity 0-1 at the last update, from the air temperature and the dew point.</summary>
         public double RelativeHumidity { get; private set; } = k_FallbackHumidity;
+
+        /// <summary>The air's water vapour pressure at the last push, hPa: the relative humidity of the saturation
+        /// pressure at the air temperature (Magnus, as ThermalMath.RelativeHumidity).</summary>
+        public double VapourPressure { get; private set; }
+
+        /// <summary>Saturation vapour pressure over water at <paramref name="temperatureK"/>, hPa (Magnus, as
+        /// ThermalMath.RelativeHumidity), and its slope with temperature, hPa/K.</summary>
+        public static double SaturationVapourPressure(double temperatureK) =>
+            SaturationVapourPressure(temperatureK, out _);
+
+        /// <inheritdoc cref="SaturationVapourPressure(double)"/>
+        public static double SaturationVapourPressure(double temperatureK, out double slope)
+        {
+            double t = temperatureK - 273.15;
+            double e = 6.1078 * Math.Exp(17.27 * t / (t + 237.3));
+            slope = e * 17.27 * 237.3 / ((t + 237.3) * (t + 237.3));
+            return e;
+        }
 
         /// <summary>
         /// Sunrise and sunset, UTC, from ThermalMath.SunriseSunset, of the site's own day: its date in local
@@ -455,6 +475,8 @@ namespace IMT.Thermal
             SubBandRadiance(AirTemperature, air);
             Shader.SetGlobalVector(k_AirRadiance, new Vector4((float)air[0], (float)air[1], (float)air[2], (float)air[3]));
             Shader.SetGlobalFloat(k_WindSpeed, (float)site.windSpeed);
+            VapourPressure = RelativeHumidity * SaturationVapourPressure(AirTemperature);
+            Shader.SetGlobalFloat(k_VapourPressure, (float)VapourPressure);
 
             SolarAngles sun = ThermalMath.Solar(site.latitude, site.longitude, utc);
             Sun = sun;
@@ -713,32 +735,37 @@ namespace IMT.Thermal
                                               (float)light.globalHorizontal);
             }
 
-            // The air and wind over the last day, hourly, for H.
+            // The air, wind and (for evaporation's light factor) sunlight over the last day, hourly, for H.
             for (int i = 0; i < k_HistoryHours; i++)
             {
                 if (i == 0)
                 {
                     m_DayAir[0] = AirTemperature;
                     m_DayWind[0] = site.windSpeed;
+                    m_DayGlobal[0] = sunlight.globalHorizontal;
                     continue;
                 }
                 DateTime past = utc.AddHours(-i);
                 SiteConditions s = ConditionsAt(past);
                 m_DayAir[i] = AirAt(past, s);
                 m_DayWind[i] = s.windSpeed;
+                m_DayGlobal[i] = ThermalSurfaceGroups.Evaporates
+                    ? ComputeSunlight(ThermalMath.Solar(s.latitude, s.longitude, past), past, s).globalHorizontal
+                    : 0;
             }
 
             ThermalSurfaceGroup[] groups = ThermalSurfaceGroups.HistoryGroups;
             for (int r = 0; r < groups.Length; r++)
             {
-                // H, the surface's linearised conductance to its surroundings: radiation and the wind's convection,
-                // averaged over the day the weights look back on (measured with the day's mean).
+                // H, the surface's linearised conductance to its surroundings: radiation, the wind's convection and
+                // evaporation, averaged over the day the weights look back on (measured with the day's mean).
                 (float a, float b) = ThermalSurfaceGroups.Wind(groups[r]);
                 double h = 0;
                 for (int i = 0; i < k_HistoryHours; i++)
                 {
-                    double t = m_DayAir[i];
-                    h += 4 * k_HistoryEmissivity * k_Sigma * t * t * t + a * Math.Pow(m_DayWind[i], b);
+                    double t = m_DayAir[i], wind = a * Math.Pow(m_DayWind[i], b);
+                    h += 4 * k_HistoryEmissivity * k_Sigma * t * t * t + wind +
+                         ThermalSurfaceGroups.LatentConductance(groups[r], m_DayGlobal[i], wind, t);
                 }
                 h /= k_HistoryHours;
                 HistoryConductance[r] = h;

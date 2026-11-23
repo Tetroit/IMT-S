@@ -75,6 +75,76 @@ namespace IMT.Thermal
         public static int HistoryRow(ThermalSurfaceGroup group) => Array.IndexOf(HistoryGroups, group);
 
         /// <summary>
+        /// Temporary: true once ThermalPhysics.hlsl computes latent heat (THERMAL_PHYSICS_LATENT). While false every
+        /// group's vapour conductance reads 0, so the stored heat's H and every frame stay as they are.
+        /// </summary>
+        public static readonly bool Evaporates = false;
+
+        /// <summary>The night's vapour conductance where stomata close in the dark, m/s: a surface resistance of
+        /// 2000 s/m.</summary>
+        public const float NightConductance = 1f / 2000f;
+
+        /// <summary>GHI at which the stomata's light factor reaches half its rise, W/m².</summary>
+        public const float LightHalf = 100f;
+
+        /// <summary>The air's heat capacity per volume, ρc_p, J m⁻³ K⁻¹ (as in <see cref="Wind"/>).</summary>
+        public const double AirHeatCapacity = 1200;
+
+        /// <summary>The psychrometric constant γ at sea level, hPa/K: 0.665e-3 kPa⁻¹ · 101.325 kPa.</summary>
+        public const double Psychrometric = 0.665e-3 * 101.325 * 10;
+
+        /// <summary>The stomata's light factor, 0 in the dark to 1 at 1000 W/m²: GHI (1000 + K) / (1000 (GHI + K)),
+        /// K = <see cref="LightHalf"/>.</summary>
+        public static double LightFactor(double globalHorizontal) => globalHorizontal <= 0
+            ? 0
+            : globalHorizontal * (1000 + LightHalf) / (1000 * (globalHorizontal + LightHalf));
+
+        /// <summary>
+        /// The latent heat flux's own conductance, W m⁻² K⁻¹, as the stored heat's H counts it: how much more the
+        /// surface loses per kelvin it warms, through evaporation, at the air temperature <paramref name="airK"/>
+        /// and the wind's convection <paramref name="windCoeff"/> (a·U^b). The vapour conductance g =
+        /// max(day · f(GHI), night), in series with the air's: g_c = h_w ρc_p g / (ρc_p g + h_w); then
+        /// g_c · de_s/dT / γ. 0 for a group that holds no water. Without it H misses the evaporation and the
+        /// stored heat lags too much: 33 against 11 NETD worst for grass, 56 against 23 for moist soil, a clear
+        /// June day against a slab.
+        /// </summary>
+        public static double LatentConductance(ThermalSurfaceGroup group, double globalHorizontal, double windCoeff,
+                                               double airK)
+        {
+            (float day, float night) = Vapour(group);
+            if (day <= 0 || windCoeff <= 0)
+                return 0;
+            double g = Math.Max(day * LightFactor(globalHorizontal), night);
+            double gc = windCoeff * AirHeatCapacity * g / (AirHeatCapacity * g + windCoeff);
+            ThermalEnvironment.SaturationVapourPressure(airK, out double slope);
+            return gc * slope / Psychrometric;
+        }
+
+        /// <summary>
+        /// The group's vapour conductance, 1/r_s in m/s, by day (in full light) and by night: how freely water leaves
+        /// it, in series with the air's own transfer. 0 for groups that hold no water (paving, objects), which
+        /// neither evaporate nor take dew. Where stomata close in the dark the conductance is max(day · f(GHI),
+        /// night), f(GHI) = GHI (1000 + K) / (1000 (GHI + K)), K = <see cref="LightHalf"/>; bare soil has none and
+        /// keeps its day value. A typical well-watered value per group: r_s halved or doubled moves a surface by
+        /// 20-69 NETD, against the 46-369 latent heat itself is worth.
+        /// </summary>
+        public static (float day, float night) Vapour(ThermalSurfaceGroup group)
+        {
+            if (!Evaporates)
+                return (0f, 0f);
+            switch (group)
+            {
+                case ThermalSurfaceGroup.Grass: return (1f / 70f, NightConductance);    // FAO-56's reference grass
+                case ThermalSurfaceGroup.Crops: return (1f / 45f, NightConductance);    // ASCE's tall reference crop
+                case ThermalSurfaceGroup.BareSoil: return (1f / 100f, 1f / 100f);       // moist soil, no stomata
+                case ThermalSurfaceGroup.Hedge:
+                case ThermalSurfaceGroup.Tree:
+                case ThermalSurfaceGroup.Forest: return (1f / 100f, NightConductance);  // a canopy's bulk resistance
+                default: return (0f, 0f);
+            }
+        }
+
+        /// <summary>
         /// The group's effusivity, e = √(kρc) in J m⁻² K⁻¹ s^-½, how readily its material takes up heat and gives it
         /// back, or 0 for a group that stays steady state. One typical value per group: a value 30-40% off costs
         /// 15-90 NETD, against steady state's 194-596. Handbook values, to be checked against the standard tables

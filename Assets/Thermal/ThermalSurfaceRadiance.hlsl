@@ -21,6 +21,7 @@ struct ThermalPixel
     float windA, windB;     // the surface group's wind numbers (ThermalSurfaceGroups.Wind)
     float hasBack;          // 1 for a thin object's back face to the air behind it (ThermalSurfaceGroups.Back)
     float historyRow;       // the surface group's stored heat row (ThermalSurfaceGroups.HistoryRow), -1 for none
+    float vapourDay, vapourNight;   // the surface group's vapour conductance, m/s (ThermalSurfaceGroups.Vapour)
 };
 
 // The band radiance reaching the camera from this surface, W/m²/sr.
@@ -42,6 +43,10 @@ float ThermalRadianceAtCamera(ThermalPixel p)
     surf.windA = p.windA;
     surf.windB = p.windB;
     surf.hasBack = p.hasBack;
+#if defined(THERMAL_PHYSICS_LATENT)
+    surf.vapourDay = p.vapourDay;
+    surf.vapourNight = p.vapourNight;
+#endif
 
     // Masonry and ground answer to the past few hours, thin objects and vegetation to now. Thermal/Base's row is one
     // per draw, so every pixel of a draw takes the same branch; a surface whose group changes from pixel to pixel

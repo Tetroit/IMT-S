@@ -136,6 +136,9 @@ namespace IMT.Thermal
                     block.SetFloat("_ThermalWindB", b);
                     block.SetFloat("_ThermalBackside", ThermalSurfaceGroups.Back(group));
                     block.SetFloat("_ThermalHistoryRow", ThermalSurfaceGroups.HistoryRow(group));
+                    (float day, float night) = ThermalSurfaceGroups.Vapour(group);
+                    block.SetFloat("_ThermalVapourDay", day);
+                    block.SetFloat("_ThermalVapourNight", night);
                     block.SetTexture("_ThermalPropertyMap", map);
                     block.SetFloat("_ThermalPropertyMapOn", 1);
                     block.SetFloat("_ThermalNormalStrength", 0);

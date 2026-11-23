@@ -53,6 +53,8 @@ namespace IMT.Thermal
         public static readonly int k_WindB = Shader.PropertyToID("_ThermalWindB");
         public static readonly int k_Backside = Shader.PropertyToID("_ThermalBackside");
         public static readonly int k_HistoryRow = Shader.PropertyToID("_ThermalHistoryRow");
+        public static readonly int k_VapourDay = Shader.PropertyToID("_ThermalVapourDay");
+        public static readonly int k_VapourNight = Shader.PropertyToID("_ThermalVapourNight");
 
         [NonSerialized] MaterialPropertyBlock m_Block;
 
@@ -127,6 +129,9 @@ namespace IMT.Thermal
             block.SetFloat(k_WindB, windB);
             block.SetFloat(k_Backside, ThermalSurfaceGroups.Back(m_SurfaceGroup));
             block.SetFloat(k_HistoryRow, ThermalSurfaceGroups.HistoryRow(m_SurfaceGroup));
+            (float vapourDay, float vapourNight) = ThermalSurfaceGroups.Vapour(m_SurfaceGroup);
+            block.SetFloat(k_VapourDay, vapourDay);
+            block.SetFloat(k_VapourNight, vapourNight);
 
             // Maps: a missing one is switched off, not faked - the shader skips it, so an object without
             // maps renders from its uniform values and its geometry's normals alone. The stand-in textures only keep

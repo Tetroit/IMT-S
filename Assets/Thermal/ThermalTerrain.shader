@@ -22,6 +22,8 @@ Shader "Thermal/Terrain"
         _ThermalWindB ("Wind b (from the surface group)", Float) = 0.89
         _ThermalBackside ("Back side (thin objects)", Float) = 0
         _ThermalHistoryRow ("Stored heat row (from the surface group)", Float) = 0
+        _ThermalVapourDay ("Vapour conductance by day, m/s (from the surface group)", Float) = 0
+        _ThermalVapourNight ("Vapour conductance by night, m/s (from the surface group)", Float) = 0
     }
 
     SubShader
@@ -70,6 +72,8 @@ Shader "Thermal/Terrain"
             float _ThermalWindB;
             float _ThermalBackside;
             float _ThermalHistoryRow;
+            float _ThermalVapourDay;
+            float _ThermalVapourNight;
 
             // TERRAIN: how far the surface rises above the mesh at uv, in metres along the object's y: the height map,
             // read with SAMPLE_TEXTURE2D_LOD (no derivatives in a vertex stage). Here 0, a flat mesh.
@@ -120,6 +124,8 @@ Shader "Thermal/Terrain"
                 p.windB = _ThermalWindB;
                 p.hasBack = _ThermalBackside;
                 p.historyRow = _ThermalHistoryRow;
+                p.vapourDay = _ThermalVapourDay;
+                p.vapourNight = _ThermalVapourNight;
                 return ThermalRadianceAtCamera(p);
             }
             ENDHLSL

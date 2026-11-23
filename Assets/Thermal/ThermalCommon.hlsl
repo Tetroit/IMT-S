@@ -17,6 +17,7 @@ float _ThermalDirectNormalIrradiance;
 float _ThermalDiffuseHorizontalIrradiance;
 float _ThermalGlobalHorizontalIrradiance;
 float _ThermalGroundAlbedo;
+float _ThermalVapourPressure;         // hPa: the air's water vapour, from its dew point (latent heat)
 
 // Sky tables, baked by ThermalEnvironment from ThermalMath.SkyEmissivity / SkyDiffuse.
 // Dimensionless: multiply by _ThermalAirSubBandRadiance for in-band radiance, by T_air^4 for the balance.
@@ -36,6 +37,9 @@ ThermalEnvironment MakeEnvironment()
     e.globalHorizontal  = _ThermalGlobalHorizontalIrradiance;
     e.groundAlbedo      = _ThermalGroundAlbedo;
     e.sunDirection      = _ThermalSunDirection;
+#if defined(THERMAL_PHYSICS_LATENT)
+    e.vapourPressure    = _ThermalVapourPressure;
+#endif
     return e;
 }
 
@@ -107,6 +111,9 @@ ThermalHistory MakeHistory(int row)
         e.globalHorizontal  = _ThermalHistoryAir[k].w;
         e.groundAlbedo      = _ThermalGroundAlbedo;
         e.sunDirection      = _ThermalHistorySun[k].xyz;
+#if defined(THERMAL_PHYSICS_LATENT)
+        e.vapourPressure    = _ThermalVapourPressure;   // the dew point holds through the day: now's
+#endif
         h.past[k] = e;
         h.weight[k] = _ThermalHistoryWeights[row * 2 + k / 4][k % 4];
     }

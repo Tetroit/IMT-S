@@ -23,6 +23,10 @@ Shader "Thermal/Base"
         // The surface group's row in the stored heat's weights, set by ThermalMaterial; -1 for a group that stays
         // steady state. 0, masonry's, by default, as for the wind numbers.
         _ThermalHistoryRow ("Stored heat row (from the surface group)", Float) = 0
+        // The surface group's vapour conductance by day and by night, m/s, set per draw by ThermalMaterial; 0 by
+        // default: a surface that holds no water, as an Object.
+        _ThermalVapourDay ("Vapour conductance by day, m/s (from the surface group)", Float) = 0
+        _ThermalVapourNight ("Vapour conductance by night, m/s (from the surface group)", Float) = 0
     }
 
     SubShader
@@ -83,6 +87,8 @@ Shader "Thermal/Base"
             float _ThermalWindB;
             float _ThermalBackside;
             float _ThermalHistoryRow;
+            float _ThermalVapourDay;
+            float _ThermalVapourNight;
 
             Varyings vert(Attributes IN)
             {
@@ -139,6 +145,8 @@ Shader "Thermal/Base"
                 p.windB = _ThermalWindB;
                 p.hasBack = _ThermalBackside;
                 p.historyRow = _ThermalHistoryRow;
+                p.vapourDay = _ThermalVapourDay;
+                p.vapourNight = _ThermalVapourNight;
                 return ThermalRadianceAtCamera(p);
             }
             ENDHLSL
