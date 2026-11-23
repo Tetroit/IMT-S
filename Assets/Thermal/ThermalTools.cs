@@ -777,6 +777,110 @@ namespace IMT.Thermal
                 Debug.LogWarning("[Distance] " + warning);
         }
 
+        /// <summary>The latent heat test's panels: name, surface group, solar absorptivity, emissivity.</summary>
+        public static readonly (string name, ThermalSurfaceGroup group, float alpha, float eps)[] LatentPanels =
+        {
+            ("Grass", ThermalSurfaceGroup.Grass, 0.75f, 0.97f),
+            ("Crops", ThermalSurfaceGroup.Crops, 0.78f, 0.98f),
+            ("BareSoil", ThermalSurfaceGroup.BareSoil, 0.85f, 0.95f),
+            ("Tree", ThermalSurfaceGroup.Tree, 0.85f, 0.98f),
+            ("Forest", ThermalSurfaceGroup.Forest, 0.88f, 0.98f),
+            ("Paving", ThermalSurfaceGroup.Paving, 0.90f, 0.95f),
+        };
+
+        /// <summary>The latent heat test's layout: panel size and gap (m), and its distance north of the
+        /// camera.</summary>
+        public const float LatentPanelSize = 1.5f, LatentPanelGap = 0.5f, LatentDistance = 17f;
+
+        // One uniform panel per surface group that holds water, and paving as the control, side by side and facing the
+        // thermal camera: the panels' groups differ only in their wind and vapour numbers and their typical
+        // absorptivity and emissivity, so Captures/latent_test.py can predict every pixel and say what latent heat
+        // moved. Before the latent heat is written they test the test: they must match the prediction without it.
+        [MenuItem("Thermal/Create Latent Test")]
+        public static void CreateLatentTest()
+        {
+            const string folder = "Assets/Thermal/MapTest";
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets/Thermal", "MapTest");
+
+            var capture = UnityEngine.Object.FindAnyObjectByType<ThermalCapture>();
+            Camera camera = capture != null ? capture.GetComponent<Camera>() : null;
+            var warnings = new List<string>();
+            Vector3 centre;
+            if (camera != null)
+                centre = camera.transform.position + Vector3.forward * LatentDistance;
+            else
+            {
+                SceneView view = SceneView.lastActiveSceneView;
+                centre = view != null ? view.pivot : Vector3.zero;
+                warnings.Add("no Thermal Capture in the scene, so the test is at the Scene view's pivot: put the " +
+                             "thermal camera 17 m south of it, at its height");
+            }
+
+            var root = new GameObject("Thermal Latent Test");
+            root.transform.position = centre;
+            float pitch = LatentPanelSize + LatentPanelGap;
+            for (int i = 0; i < LatentPanels.Length; i++)
+            {
+                var (name, group, alpha, eps) = LatentPanels[i];
+                string path = folder + "/LatentTest_" + name + ".asset";
+                var material = AssetDatabase.LoadAssetAtPath<ThermalMaterial>(path);
+                if (material == null)
+                {
+                    material = ScriptableObject.CreateInstance<ThermalMaterial>();
+                    AssetDatabase.CreateAsset(material, path);
+                }
+                material.m_SolarAbsorptivity = alpha;
+                material.m_Emissivity = eps;
+                material.m_SurfaceGroup = group;
+                material.m_PropertyMap = null;
+                material.m_NormalMap = null;
+                material.m_Tiling = Vector2.one;
+                material.m_Offset = Vector2.zero;
+                EditorUtility.SetDirty(material);
+
+                // A Unity quad faces -z: towards the camera south of it, so every panel faces south.
+                var panel = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                panel.name = "Latent " + name;
+                UnityEngine.Object.DestroyImmediate(panel.GetComponent<Collider>());
+                panel.transform.SetParent(root.transform, false);
+                panel.transform.localPosition = new Vector3((i - (LatentPanels.Length - 1) * 0.5f) * pitch, 0, 0);
+                panel.transform.localScale = new Vector3(LatentPanelSize, LatentPanelSize, 1f);
+                var renderer = panel.GetComponent<MeshRenderer>();
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                panel.AddComponent<ThermalObject>().material = material;
+            }
+            AssetDatabase.SaveAssets();
+            Undo.RegisterCreatedObjectUndo(root, "Create Latent Test");
+            Selection.activeGameObject = root;
+
+            if (camera != null && Quaternion.Angle(camera.transform.rotation, Quaternion.identity) > 0.01f)
+                warnings.Add("the thermal camera is turned: set its rotation to 0, 0, 0 so it sees the test head-on");
+            foreach (var other in UnityEngine.Object.FindObjectsByType<ThermalDistanceTest>())
+                if (other.isActiveAndEnabled)
+                    warnings.Add("the distance test is in the way: disable it for the capture");
+            var environment = UnityEngine.Object.FindAnyObjectByType<ThermalEnvironment>();
+            if (environment != null)
+            {
+                var settings = new SerializedObject(environment);
+                if (settings.FindProperty("m_SiteProfile").objectReferenceValue != null)
+                    warnings.Add("clear Site Profile on ThermalEnvironment");
+                if (settings.FindProperty("m_StartUtc").stringValue != "2026-06-21T11:42:00Z")
+                    warnings.Add("set Start Utc to 2026-06-21T11:42:00Z");
+                if (settings.FindProperty("m_UseWallClock").boolValue || !settings.FindProperty("m_Paused").boolValue)
+                    warnings.Add("pause the clock (Paused on, Use Wall Clock off)");
+            }
+
+            Debug.Log("[Latent] six 1.5 m panels side by side, 17 m north of the thermal camera and facing it: " +
+                      "grass, crops, moist bare soil, a tree's and a forest's crown, and paving as the control. " +
+                      "Capture one frame at 2560 x 2048 in Play mode and run Captures/latent_test.py on it" +
+                      (ThermalSurfaceGroups.Evaporates
+                          ? "."
+                          : " with --dry: ThermalSurfaceGroups.Evaporates is false, so nothing evaporates yet."));
+            foreach (string warning in warnings)
+                Debug.LogWarning("[Latent] " + warning);
+        }
+
         // For a static scene whose frames alternate between exact states: puts a ThermalFlickerProbe on
         // the thermal camera and says how to run it: untouched first, then a toggle at a time, so the log shows which
         // change, if any, stops the alternation.
