@@ -873,10 +873,7 @@ namespace IMT.Thermal
 
             Debug.Log("[Latent] six 1.5 m panels side by side, 17 m north of the thermal camera and facing it: " +
                       "grass, crops, moist bare soil, a tree's and a forest's crown, and paving as the control. " +
-                      "Capture one frame at 2560 x 2048 in Play mode and run Captures/latent_test.py on it" +
-                      (ThermalSurfaceGroups.Evaporates
-                          ? "."
-                          : " with --dry: ThermalSurfaceGroups.Evaporates is false, so nothing evaporates yet."));
+                      "Capture one frame at 2560 x 2048 in Play mode and run Captures/latent_test.py on it.");
             foreach (string warning in warnings)
                 Debug.LogWarning("[Latent] " + warning);
         }

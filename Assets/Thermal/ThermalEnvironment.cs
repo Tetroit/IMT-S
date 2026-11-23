@@ -749,9 +749,8 @@ namespace IMT.Thermal
                 SiteConditions s = ConditionsAt(past);
                 m_DayAir[i] = AirAt(past, s);
                 m_DayWind[i] = s.windSpeed;
-                m_DayGlobal[i] = ThermalSurfaceGroups.Evaporates
-                    ? ComputeSunlight(ThermalMath.Solar(s.latitude, s.longitude, past), past, s).globalHorizontal
-                    : 0;
+                m_DayGlobal[i] =
+                    ComputeSunlight(ThermalMath.Solar(s.latitude, s.longitude, past), past, s).globalHorizontal;
             }
 
             ThermalSurfaceGroup[] groups = ThermalSurfaceGroups.HistoryGroups;

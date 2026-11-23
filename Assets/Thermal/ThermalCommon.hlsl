@@ -37,9 +37,7 @@ ThermalEnvironment MakeEnvironment()
     e.globalHorizontal  = _ThermalGlobalHorizontalIrradiance;
     e.groundAlbedo      = _ThermalGroundAlbedo;
     e.sunDirection      = _ThermalSunDirection;
-#if defined(THERMAL_PHYSICS_LATENT)
     e.vapourPressure    = _ThermalVapourPressure;
-#endif
     return e;
 }
 
@@ -111,9 +109,7 @@ ThermalHistory MakeHistory(int row)
         e.globalHorizontal  = _ThermalHistoryAir[k].w;
         e.groundAlbedo      = _ThermalGroundAlbedo;
         e.sunDirection      = _ThermalHistorySun[k].xyz;
-#if defined(THERMAL_PHYSICS_LATENT)
         e.vapourPressure    = _ThermalVapourPressure;   // the dew point holds through the day: now's
-#endif
         h.past[k] = e;
         h.weight[k] = _ThermalHistoryWeights[row * 2 + k / 4][k % 4];
     }

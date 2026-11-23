@@ -135,19 +135,6 @@ namespace IMT.Thermal
                 return;
             }
 
-            bool written = Dispatch(shader, "Written", new float[1], 1, 1)[0] > 0.5f;
-            if (!written)
-            {
-                if (ThermalSurfaceGroups.Evaporates)
-                    Debug.LogError("[Latent] ThermalSurfaceGroups.Evaporates is true, but ThermalPhysics.hlsl " +
-                                   "does not define THERMAL_PHYSICS_LATENT: groups would push vapour numbers no " +
-                                   "shader reads");
-                else
-                    Debug.LogWarning("[Latent] ThermalPhysics.hlsl does not define THERMAL_PHYSICS_LATENT yet: the " +
-                                     "latent heat is not written, nothing to check");
-                return;
-            }
-
             int checks = 0, failed = 0;
             void Report(bool ok, string line)
             {
@@ -253,9 +240,6 @@ namespace IMT.Thermal
             string summary = string.Format(CultureInfo.InvariantCulture,
                 "worst e_s {0:0.0e+0} relative, g {1:0.0e+0} relative, LE {2:0.0e+0} W/m², T {3:0.0e+0} K",
                 worstE, worstG, worstLe, worstT);
-            if (!ThermalSurfaceGroups.Evaporates)
-                summary += "; ThermalSurfaceGroups.Evaporates is still false, so the scene's groups push no vapour " +
-                           "numbers yet";
             if (failed == 0)
                 Debug.Log($"[Latent] all {checks} checks passed: {summary}");
             else
@@ -283,7 +267,7 @@ namespace IMT.Thermal
             shader.SetBuffer(k, "_Out", output);
             shader.SetInt("_Count", count);
             shader.SetInt("_Stride", stride);
-            shader.Dispatch(k, kernel == "Written" ? 1 : (count + 63) / 64, 1, 1);
+            shader.Dispatch(k, (count + 63) / 64, 1, 1);
             var result = new float[count];
             output.GetData(result);
             return result;

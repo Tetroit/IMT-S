@@ -4,10 +4,8 @@
 // They need ThermalSurface.vapourDay and .vapourNight, ThermalEnvironment.vapourPressure,
 // float SaturationVapourPressure(float T), float VapourConductance(float vapourDay, float vapourNight,
 // float globalHorizontal) and float LatentHeat(float T, float vapourPressure, float conductance, float h), and the
-// balance with them (MakeBalance, MakeHistoryBalance, SurfaceTemperature). Until ThermalPhysics.hlsl defines
-// THERMAL_PHYSICS_LATENT they compile empty, and Written reports 0.
+// balance with them (MakeBalance, MakeHistoryBalance, SurfaceTemperature).
 
-#pragma kernel Written
 #pragma kernel Saturation
 #pragma kernel Conductance
 #pragma kernel Latent
@@ -24,24 +22,12 @@ uint _Stride;
 StructuredBuffer<float> _In;
 RWStructuredBuffer<float> _Out;
 
-[numthreads(1, 1, 1)]
-void Written(uint3 id : SV_DispatchThreadID)
-{
-#if defined(THERMAL_PHYSICS_LATENT)
-    _Out[0] = 1;
-#else
-    _Out[0] = 0;
-#endif
-}
-
 [numthreads(64, 1, 1)]
 void Saturation(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= _Count)
         return;
-#if defined(THERMAL_PHYSICS_LATENT)
     _Out[id.x] = SaturationVapourPressure(_In[id.x * _Stride]);
-#endif
 }
 
 [numthreads(64, 1, 1)]
@@ -49,10 +35,8 @@ void Conductance(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= _Count)
         return;
-#if defined(THERMAL_PHYSICS_LATENT)
     uint o = id.x * _Stride;
     _Out[id.x] = VapourConductance(_In[o], _In[o + 1], _In[o + 2]);
-#endif
 }
 
 [numthreads(64, 1, 1)]
@@ -60,10 +44,8 @@ void Latent(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= _Count)
         return;
-#if defined(THERMAL_PHYSICS_LATENT)
     uint o = id.x * _Stride;
     _Out[id.x] = LatentHeat(_In[o], _In[o + 1], _In[o + 2], _In[o + 3]);
-#endif
 }
 
 // A row: nx ny nz alpha eps skyView sunVis skyDiffuseBroadband windA windB; airT windSpeed dni dhi ghi albedo sx sy sz;
@@ -73,7 +55,6 @@ void Balance(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= _Count)
         return;
-#if defined(THERMAL_PHYSICS_LATENT)
     uint o = id.x * _Stride;
 
     // Zeroed first: a field added later that the check does not know reads 0, not garbage.
@@ -100,7 +81,6 @@ void Balance(uint3 id : SV_DispatchThreadID)
 
     EnergyBalance b = MakeBalance(float3(_In[o], _In[o + 1], _In[o + 2]), s, e);
     _Out[id.x] = SurfaceTemperature(b);
-#endif
 }
 
 // A row: nx ny nz alpha eps skyView sunVis skyDiffuseBroadband windA windB albedo; per sample sx sy sz dni dhi ghi airT
@@ -110,7 +90,6 @@ void History(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= _Count)
         return;
-#if defined(THERMAL_PHYSICS_LATENT)
     uint o = id.x * _Stride;
     uint v = o + HISTORY_SURFACE_FLOATS + THERMAL_HISTORY_SAMPLES * HISTORY_SAMPLE_FLOATS;
 
@@ -145,5 +124,4 @@ void History(uint3 id : SV_DispatchThreadID)
 
     EnergyBalance b = MakeHistoryBalance(float3(_In[o], _In[o + 1], _In[o + 2]), s, h);
     _Out[id.x] = SurfaceTemperature(b);
-#endif
 }

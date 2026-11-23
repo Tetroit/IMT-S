@@ -43,10 +43,8 @@ float ThermalRadianceAtCamera(ThermalPixel p)
     surf.windA = p.windA;
     surf.windB = p.windB;
     surf.hasBack = p.hasBack;
-#if defined(THERMAL_PHYSICS_LATENT)
     surf.vapourDay = p.vapourDay;
     surf.vapourNight = p.vapourNight;
-#endif
 
     // Masonry and ground answer to the past few hours, thin objects and vegetation to now. Thermal/Base's row is one
     // per draw, so every pixel of a draw takes the same branch; a surface whose group changes from pixel to pixel

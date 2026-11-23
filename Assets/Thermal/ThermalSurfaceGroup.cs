@@ -74,12 +74,6 @@ namespace IMT.Thermal
         /// <summary>The group's row in the shader's history weights, or -1 for a group that stays steady state.</summary>
         public static int HistoryRow(ThermalSurfaceGroup group) => Array.IndexOf(HistoryGroups, group);
 
-        /// <summary>
-        /// Temporary: true once ThermalPhysics.hlsl computes latent heat (THERMAL_PHYSICS_LATENT). While false every
-        /// group's vapour conductance reads 0, so the stored heat's H and every frame stay as they are.
-        /// </summary>
-        public static readonly bool Evaporates = true;
-
         /// <summary>The night's vapour conductance where stomata close in the dark, m/s: a surface resistance of
         /// 2000 s/m.</summary>
         public const float NightConductance = 1f / 2000f;
@@ -130,8 +124,6 @@ namespace IMT.Thermal
         /// </summary>
         public static (float day, float night) Vapour(ThermalSurfaceGroup group)
         {
-            if (!Evaporates)
-                return (0f, 0f);
             switch (group)
             {
                 case ThermalSurfaceGroup.Grass: return (1f / 70f, NightConductance);    // FAO-56's reference grass
