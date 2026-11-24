@@ -899,6 +899,23 @@ namespace IMT.Thermal
                       "of it, or maximise the Game view). Stop, and paste every [Flicker] line.");
         }
 
+        [MenuItem("Thermal/Add Frame Recorder")]
+        public static void AddFrameRecorder()
+        {
+            var capture = UnityEngine.Object.FindAnyObjectByType<ThermalCapture>();
+            if (capture == null)
+            {
+                Debug.LogError("[Timing] no Thermal Capture in the scene");
+                return;
+            }
+            if (capture.GetComponent<ThermalFrameRecorder>() == null)
+                Undo.AddComponent<ThermalFrameRecorder>(capture.gameObject);
+            Selection.activeGameObject = capture.gameObject;
+            Debug.Log("[Timing] recorder on " + capture.name + ". Turn Write Frames and Log Centre Pixel off on the " +
+                      "Thermal Capture, press Play, and stop after the run (or set Frames on the recorder). The run's " +
+                      "files go to Captures/timing; paste the [Timing] lines.");
+        }
+
         static void WritePng(string path, Color32[] pixels, int size)
         {
             var texture = new Texture2D(size, size, TextureFormat.RGBA32, false, true);

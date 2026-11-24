@@ -9,8 +9,8 @@ using UnityEngine.Rendering.Universal;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// Skeleton capture path: render to a single-channel float target, read it back, optionally
-    /// write raw frames to disk. No physics here - this only proves the plumbing preserves values.
+    /// Skeleton capture path: render to a single-channel float target, and, when frames are written or the centre
+    /// pixel logged, read it back. No physics here - this only proves the plumbing preserves values.
     ///
     /// Frames are written as little-endian float32, row-major, origin bottom-left, with a sidecar
     /// .json naming the dimensions. Raw rather than PNG or EXR because the consumer is numpy, and
@@ -86,6 +86,10 @@ namespace IMT.Thermal
 
         void LateUpdate()
         {
+            // The readback copies the whole target off the GPU (20 MB at 2560×2048) and into an array on the main
+            // thread; only writing frames and logging the centre pixel use it, so without either it is skipped.
+            if (!m_WriteFrames && !m_LogCentrePixel)
+                return;
             if (m_Target == null || m_ReadbackPending || !SystemInfo.supportsAsyncGPUReadback)
                 return;
 
