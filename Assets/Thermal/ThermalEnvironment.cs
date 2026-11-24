@@ -209,6 +209,8 @@ namespace IMT.Thermal
 
         [NonSerialized] bool m_WarnedNoSun;
         [NonSerialized] bool m_WarnedProfile;
+        // Checked on the first update after each enable, once the scene's settings are in place.
+        [NonSerialized] bool m_CheckedSkybox;
 
         /// <summary>
         /// The site and the day's air one push works from: the profile's, sampled at the instant, when one is
@@ -354,6 +356,7 @@ namespace IMT.Thermal
             // is the behaviour a scenario should have.
             ResetClock();
             Push();
+            m_CheckedSkybox = false;
         }
 
         void OnDisable()
@@ -393,6 +396,26 @@ namespace IMT.Thermal
         void Update()
         {
             Push();
+            if (!m_CheckedSkybox)
+            {
+                m_CheckedSkybox = true;
+                WarnIfSkyboxIsNotThermal();
+            }
+        }
+
+        /// <summary>
+        /// The thermal camera's sky is the scene's skybox material, a per-scene lighting setting that a new scene
+        /// starts with Unity's default for. Without a Thermal/Sky material there the sky is not drawn as radiance.
+        /// </summary>
+        void WarnIfSkyboxIsNotThermal()
+        {
+            Material skybox = RenderSettings.skybox;
+            if (skybox != null && skybox.shader != null && skybox.shader.name == "Thermal/Sky")
+                return;
+            string current = skybox == null ? "none" : $"'{skybox.name}' ({(skybox.shader != null ? skybox.shader.name : "no shader")})";
+            Debug.LogWarning($"[Thermal] the scene's skybox material is {current}, not one with the Thermal/Sky shader, " +
+                             "so the sky does not render thermal: set Thermal_Sky in Window > Rendering > Lighting > " +
+                             "Environment > Skybox Material, and save the scene", this);
         }
 
         // ---------------------------------------------------------------------- clock
