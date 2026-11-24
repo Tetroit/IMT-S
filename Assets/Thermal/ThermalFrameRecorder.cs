@@ -67,8 +67,10 @@ namespace IMT.Thermal
         ProfilerRecorder m_DrawCalls, m_Batches, m_SetPass, m_Triangles, m_SystemMemory, m_GfxMemory, m_GcMemory;
         ThermalEnvironment m_Environment;
         ThermalCapture m_Capture;
+        ThermalFlight m_Flight;
         int m_SkipLeft, m_SavedVSync, m_SavedFrameRate;
         ulong m_LastStart;
+        double m_LastRealtime;
         bool m_Recording, m_Written;
         string m_StartedLocal, m_Target;
 
@@ -87,6 +89,7 @@ namespace IMT.Thermal
             m_Capture = GetComponent<ThermalCapture>();
             if (m_Capture == null)
                 m_Capture = FindAnyObjectByType<ThermalCapture>();
+            m_Flight = FindAnyObjectByType<ThermalFlight>();
 
             m_DrawCalls = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
             m_Batches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Batches Count");
@@ -149,13 +152,19 @@ namespace IMT.Thermal
                     m_LastStart = Math.Max(m_LastStart, m_Timings[i].frameStartTimestamp);
                 Debug.Log($"[Timing] recording from frame {Time.frameCount}" +
                           (m_Frames > 0 ? $" for {m_Frames} frames" : " until Play stops"));
+                m_LastRealtime = Time.realtimeSinceStartupAsDouble;
                 return;
             }
 
+            // The real clock, not Time.unscaledDeltaTime: with Time.captureDeltaTime set (ThermalFlight) every frame's
+            // delta is that step, however long the frame took.
+            double now = Time.realtimeSinceStartupAsDouble;
+            float wallMs = (float)((now - m_LastRealtime) * 1000.0);
+            m_LastRealtime = now;
             m_FrameRows.Add(new FrameRow
             {
                 frame = Time.frameCount,
-                wallMs = Time.unscaledDeltaTime * 1000f,
+                wallMs = wallMs,
                 simUtc = m_Environment != null ? m_Environment.SunUtc : default,
                 drawCalls = Last(m_DrawCalls),
                 batches = Last(m_Batches),
@@ -306,6 +315,7 @@ namespace IMT.Thermal
                 "\"warm_up_frames\":" + m_WarmUpFrames,
                 "\"target\":" + (m_Target ?? "null"),
                 "\"capture_settings\":" + (m_Capture != null ? JsonUtility.ToJson(m_Capture) : "null"),
+                "\"flight\":" + (m_Flight != null ? m_Flight.Describe() : "null"),
                 "\"frame_timing_stats\":" + (FrameTimingManager.IsFeatureEnabled() ? "true" : "false"),
                 "\"async_readback\":" + (SystemInfo.supportsAsyncGPUReadback ? "true" : "false"),
                 "\"sim_utc_first\":" + Quote(m_FrameRows.Count > 0 && m_FrameRows[0].simUtc != default
