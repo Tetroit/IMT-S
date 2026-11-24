@@ -99,7 +99,7 @@ namespace IMT.Thermal
             }
             try
             {
-                Parallel.For(0, Directions, Ray);
+                Parallel.For(0, Directions, ThermalGroundSky.BuildThreads, Ray);
             }
             catch (AggregateException e)
             {

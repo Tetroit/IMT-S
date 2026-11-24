@@ -66,7 +66,7 @@ namespace IMT.Thermal
             {
                 try
                 {
-                    Parallel.For(0, Heights * Rows, Cell);
+                    Parallel.For(0, Heights * Rows, ThermalGroundSky.BuildThreads, Cell);
                 }
                 catch (AggregateException e)
                 {

@@ -64,7 +64,7 @@ namespace IMT.Thermal
             {
                 try
                 {
-                    Parallel.For(0, Rows, Row);
+                    Parallel.For(0, Rows, BuildThreads, Row);
                 }
                 catch (AggregateException e)
                 {
@@ -204,6 +204,16 @@ namespace IMT.Thermal
                 m_Warned = true;
             }
         }
+
+        /// <summary>
+        /// The threads each table build (this, ThermalCameraSky, ThermalAtmosphereTable) may use: a sixth of the logical
+        /// processors, so the three builds that start together when the air moves leave half of them to Unity's main,
+        /// render and job threads. Each cell is computed on its own, so the tables are the same however many run.
+        /// </summary>
+        internal static readonly ParallelOptions BuildThreads = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 6),
+        };
 
         // Also the camera's sky's (ThermalCameraSky): there each step moves a sky pixel by ~0.05 NETD at most.
         internal static bool Moved(AtmosphereAir a, AtmosphereAir b)
