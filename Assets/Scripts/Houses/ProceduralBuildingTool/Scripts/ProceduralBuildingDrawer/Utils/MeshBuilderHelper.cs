@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 public static class MeshBuilderHelper {
     public static bool isConvexTriangle(Vector3 a, Vector3 b, Vector3 c) {
@@ -184,6 +185,29 @@ public static class MeshBuilderHelper {
         return mesh;
     }
     
+    /// <summary>
+    /// Combines every group into one submesh, submesh i holds groups[i]. Vertex data, normals, tangents and UVs
+    /// included, is copied as is with each part's transform applied. The source meshes must be readable outside
+    /// edit mode.
+    /// </summary>
+    public static Mesh combineIntoSubmeshes(IReadOnlyList<List<CombineInstance>> groups, string name) {
+        var submeshes = new CombineInstance[groups.Count];
+        for (int i = 0; i < groups.Count; i++) {
+            var merged = new Mesh { indexFormat = IndexFormat.UInt32 };
+            merged.CombineMeshes(groups[i].ToArray(), true, true);
+            submeshes[i] = new CombineInstance { mesh = merged, transform = Matrix4x4.identity };
+        }
+
+        var mesh = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
+        mesh.CombineMeshes(submeshes, false, false);
+
+        foreach (var submesh in submeshes) {
+            if (Application.isPlaying) Object.Destroy(submesh.mesh);
+            else Object.DestroyImmediate(submesh.mesh);
+        }
+        return mesh;
+    }
+
     public static Mesh buildFromPolygon(List<Vector3> polygon) {
         if (polygon == null || polygon.Count == 0)
             return null;

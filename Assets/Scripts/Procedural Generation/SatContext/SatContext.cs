@@ -18,14 +18,6 @@ namespace ProceduralGeneration.SatContext
         public string colorImagePath => ResolvePath(_metadata?.export?.color?.file, SegmentationApiClient.ColorFile, "sat_color.png");
         public string heightmapImagePath => ResolvePath(_metadata?.export?.height?.file, SegmentationApiClient.HeightFile, "height_meters.npy");
 
-        // Pipeline caches written by TerrainGenerator.RunPipeline.
-        public const string HousesCacheFile = "houses.json";
-        public const string TreesCacheFile = "trees.json";
-        public const string RoadsCacheFile = "roads.json";
-        public string housesCachePath => Path.Combine(absoluteFolderPath, HousesCacheFile);
-        public string treesCachePath => Path.Combine(absoluteFolderPath, TreesCacheFile);
-        public string roadsCachePath => Path.Combine(absoluteFolderPath, RoadsCacheFile);
-        public string[] cachePaths => new[] { housesCachePath, treesCachePath, roadsCachePath };
         /// <summary>Folders with this file are tile folders.</summary>
         public static bool IsTileFolder(string folder) => File.Exists(Path.Combine(folder, SegmentationApiClient.MetadataFile));
 
@@ -199,35 +191,6 @@ namespace ProceduralGeneration.SatContext
             _segmentationConfidenceImage = null;
             _segmentationImage = null;
             _heightmapImage = null;
-        }
-
-        /// <summary>
-        /// Deletes the pipeline caches (<see cref="cachePaths"/>) and their .meta files, nothing else in the folder.
-        /// </summary>
-        /// <returns>Number of deleted caches.</returns>
-        public int ClearCache() => ClearCache(absoluteFolderPath);
-
-        /// <summary>
-        /// Deletes the pipeline caches in <paramref name="folder"/> (absolute) and their .meta files, nothing else in the folder.
-        /// </summary>
-        /// <returns>Number of deleted caches.</returns>
-        public static int ClearCache(string folder)
-        {
-            int deleted = 0;
-            foreach (string file in new[] { HousesCacheFile, TreesCacheFile, RoadsCacheFile })
-            {
-                string path = Path.Combine(folder, file);
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                    deleted++;
-                    Logger.Logger.Log($"Deleted cache {path}", "ProcGen");
-                }
-                string metaPath = path + ".meta";
-                if (File.Exists(metaPath))
-                    File.Delete(metaPath);
-            }
-            return deleted;
         }
     }
 }

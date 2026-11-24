@@ -66,6 +66,13 @@ namespace ProceduralGeneration
         [Tooltip("Area mode: tiles whose files are already in the download folder are not requested again.")]
         public bool skipExisting = true;
 
+        [Header("Bake")]
+        [Tooltip("What the bake finds in the downloaded tiles (download folder) and how it stores it.")]
+        public Baking.TileBakeSettings bakeSettings;
+        [Tooltip("Folder the baked area is written to (area.index, tiles/*.tile), relative to the project folder. " +
+                 "Keep it outside Assets, Unity has no use for importing it.")]
+        public string bakedFolder = "TileData/Baked";
+
         public DoubleVector2 MercatorToWorld(DoubleVector2 mercator) => (mercator - origin) * scale;
 
         /// <summary>

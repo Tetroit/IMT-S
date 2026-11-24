@@ -1,7 +1,9 @@
 // The thermal shader for terrain (2026-11-02): Thermal/Base with a vertex stage of its own, for a terrain that raises
 // its meshes by a height map. All the physics is ThermalRadianceAtCamera's (ThermalSurfaceRadiance.hlsl), the same
 // function Thermal/Base calls, so the thermal camera sees the terrain exactly as it would see the same surface drawn
-// with Thermal/Base. The two places marked TERRAIN are the terrain's own: the height and the normal.
+// with Thermal/Base. The two places marked TERRAIN are the terrain's own: the height and the normal. With
+// THERMAL_TERRAIN_NODES on (GpuTerrainRenderer's material) both come from GpuTerrain.hlsl instead, and the surface's
+// values and group come per pixel from its terrain class.
 //
 // Draw the terrain from ThermalTerrainFeature's pass (subscribe to ThermalTerrainFeature.Draw and record the draws in
 // the buffer it hands over): drawn as a scene renderer, the thermal renderer's RenderObjects pass would replace this
@@ -42,10 +44,80 @@ Shader "Thermal/Terrain"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #pragma multi_compile_instancing
+            // GpuTerrainRenderer's draws (Assets/Scripts/Shaders/GpuTerrain.hlsl): no vertex buffers, every instance
+            // one quadtree node, the height and the surface from texture arrays. Off, the shader draws a mesh as below.
+            #pragma multi_compile_local _ THERMAL_TERRAIN_NODES
+            #pragma target 4.5 THERMAL_TERRAIN_NODES
 
             #include "ThermalSurfaceRadiance.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Shadows.hlsl"
 
+            float _Emissivity;
+            float _SolarAbsorptivity;
+            TEXTURE2D(_ThermalPropertyMap);
+            SAMPLER(sampler_ThermalPropertyMap);
+            float _ThermalPropertyMapOn;
+            float4 _ThermalMapST;
+            float _ThermalWindA;
+            float _ThermalWindB;
+            float _ThermalBackside;
+            float _ThermalHistoryRow;
+
+#if defined(THERMAL_TERRAIN_NODES)
+            #include "Assets/Scripts/Shaders/GpuTerrain.hlsl"
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
+                float2 uv : TEXCOORD1;
+                float mip : TEXCOORD2;
+                nointerpolation uint node : TEXCOORD3;
+            };
+
+            Varyings vert(uint vertexID : SV_VertexID, uint instanceID : SV_InstanceID)
+            {
+                TerrainVertex v = TerrainVertexAt(vertexID, instanceID);
+                Varyings OUT;
+                OUT.positionCS = TransformWorldToHClip(v.positionWS);
+                OUT.positionWS = v.positionWS;
+                OUT.uv = v.uv;
+                OUT.mip = v.mip;
+                OUT.node = v.node;
+                return OUT;
+            }
+
+            float frag(Varyings IN) : SV_Target
+            {
+                TerrainNode node = _TerrainNodes[IN.node];
+                TerrainClass surface = TerrainClassAt(node, IN.uv);
+
+                // As Thermal/Base, but the property map is read at the class's spritesheet cell (what the mesh
+                // terrain's uv0 held), at mip 0: the cell's uv jumps at class borders, so derivatives mean nothing there.
+                float absorptivity = _SolarAbsorptivity;
+                float emissivity = _Emissivity;
+                if (_ThermalPropertyMapOn > 0.5)
+                {
+                    float2 painted = SAMPLE_TEXTURE2D_LOD(_ThermalPropertyMap, sampler_ThermalPropertyMap,
+                                                          surface.propertyUV * _ThermalMapST.xy + _ThermalMapST.zw, 0).rg;
+                    absorptivity = painted.r;
+                    emissivity = painted.g;
+                }
+
+                // The surface group comes with the class, so it changes from pixel to pixel (roads, fields, forest).
+                ThermalPixel p;
+                p.positionWS = IN.positionWS;
+                p.normalWS = TerrainNormal(node, IN.uv, IN.mip);
+                p.absorptivity = absorptivity;
+                p.emissivity = emissivity;
+                p.sunVisibility = MainLightRealtimeShadow(TransformWorldToShadowCoord(IN.positionWS));
+                p.windA = surface.windA;
+                p.windB = surface.windB;
+                p.hasBack = surface.backside;
+                p.historyRow = surface.historyRow;
+                return ThermalRadianceAtCamera(p);
+            }
+#else
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -59,17 +131,6 @@ Shader "Thermal/Terrain"
                 float3 positionWS : TEXCOORD0;
                 float2 uv : TEXCOORD1;
             };
-
-            float _Emissivity;
-            float _SolarAbsorptivity;
-            TEXTURE2D(_ThermalPropertyMap);
-            SAMPLER(sampler_ThermalPropertyMap);
-            float _ThermalPropertyMapOn;
-            float4 _ThermalMapST;
-            float _ThermalWindA;
-            float _ThermalWindB;
-            float _ThermalBackside;
-            float _ThermalHistoryRow;
 
             // TERRAIN: how far the surface rises above the mesh at uv, in metres along the object's y: the height map,
             // read with SAMPLE_TEXTURE2D_LOD (no derivatives in a vertex stage). Here 0, a flat mesh.
@@ -122,6 +183,7 @@ Shader "Thermal/Terrain"
                 p.historyRow = _ThermalHistoryRow;
                 return ThermalRadianceAtCamera(p);
             }
+#endif
             ENDHLSL
         }
     }

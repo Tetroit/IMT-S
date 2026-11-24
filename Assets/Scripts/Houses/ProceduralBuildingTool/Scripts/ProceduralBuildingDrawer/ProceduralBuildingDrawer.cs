@@ -900,6 +900,57 @@ public class ProceduralBuildingDrawer : MonoBehaviour
     public List<BuildingMeshInstances> getInstances() => instances;
 
     /// <summary>
+    /// Bakes the current building into one local space mesh, one submesh per material, submesh i is drawn with
+    /// <paramref name="materials"/>[i]. Vertices keep the modules' normals, tangents and UVs, so the visual and the
+    /// thermal materials sample the sheets exactly like the instanced modules do. Null if nothing is drawn.
+    /// The module meshes must be readable outside edit mode.
+    /// </summary>
+    public Mesh bakeMesh(out Material[] materials)
+    {
+        // Material -> parts drawn with it, in first use order.
+        var parts = new Dictionary<Material, List<CombineInstance>>();
+        var order = new List<Material>();
+
+        void Add(Material material, Mesh mesh, Matrix4x4 matrix)
+        {
+            if (material == null || mesh == null || mesh.vertexCount == 0) return;
+            if (!parts.TryGetValue(material, out var list))
+            {
+                list = new List<CombineInstance>();
+                parts[material] = list;
+                order.Add(material);
+            }
+            // Submesh 0, like the instanced draws.
+            list.Add(new CombineInstance { mesh = mesh, subMeshIndex = 0, transform = matrix });
+        }
+
+        if (modulesDictionary != null)
+        {
+            foreach (var mat in modulesDictionary)
+            {
+                if (!mat.Key.render) continue;
+                foreach (var matrix in mat.Value.matrices)
+                {
+                    Add(mat.Key.moduleMaterial, mat.Key.moduleMesh, matrix);
+                }
+            }
+        }
+        if (buildingAsset != null)
+        {
+            Add(buildingAsset.roofTopMaterial, roofMeshSideBottom, Matrix4x4.identity);
+            // Same pick as the end material in renderMatrices.
+            Material endMat = roofMeshSideTopIsGable && buildingAsset.aFrameGableMaterial != null
+                ? buildingAsset.aFrameGableMaterial
+                : buildingAsset.roofSidesMaterial;
+            Add(endMat, roofMeshSideTop, Matrix4x4.identity);
+        }
+
+        materials = order.ToArray();
+        if (order.Count == 0) return null;
+        return MeshBuilderHelper.combineIntoSubmeshes(order.ConvertAll(m => parts[m]), name);
+    }
+
+    /// <summary>
     /// Every vertex gets the same <paramref name="uv"/>, so the mesh samples one cell of the sheet.
     /// </summary>
     static Mesh fillMesh(Mesh mesh, List<Vector3> verts, Vector2 uv, List<int> tris)
@@ -1002,7 +1053,7 @@ public class ProceduralBuildingDrawer : MonoBehaviour
         {
             thermalBlock = new MaterialPropertyBlock();
         }
-        thermalMaterial.ApplyTo(thermalBlock);
+        thermalMaterial.WriteTo(thermalBlock);
         return thermalBlock;
     }
 

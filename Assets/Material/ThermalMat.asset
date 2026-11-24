@@ -12,8 +12,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1bf667b3b0adf8b47815d24266ced625, type: 3}
   m_Name: ThermalMat
   m_EditorClassIdentifier: Assembly-CSharp::IMT.Thermal.ThermalMaterial
-  m_Emissivity: 0.98
-  m_SolarAbsorptivity: 0.908
+  m_Emissivity: 1
+  m_SolarAbsorptivity: 1
+  m_Source: 
+  m_SurfaceGroup: 0
   m_PropertyMap: {fileID: 2800000, guid: 66a14a7971bc8114a9d255e0bf9be9b8, type: 3}
   m_NormalMap: {fileID: 0}
   m_NormalStrength: 1

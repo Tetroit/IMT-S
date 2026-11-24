@@ -9,25 +9,17 @@ namespace ProceduralGeneration.Editor
         public override void OnInspectorGUI()
         {
             base.OnInspectorGUI();
-            TreeGenerator treeGenerator = (TreeGenerator)target;
-
-            if (!treeGenerator.allowsTrees)
-                EditorGUILayout.HelpBox($"Tile zoom {treeGenerator.tileZoom} is below Min Tile Zoom, the pipeline skips trees on this tile.", MessageType.Info);
-            EditorGUILayout.LabelField("Trees", $"{treeGenerator.points.Count} points, {treeGenerator.treeCount} drawn");
-
-            if (GUILayout.Button("Distribute Points"))
+            var treeGenerator = (TreeGenerator)target;
+            var coordinator = treeGenerator.GetComponent<TerrainCoordinator>();
+            if (coordinator == null)
             {
-                treeGenerator.DistributePoints();
-                SceneView.RepaintAll();
+                EditorGUILayout.HelpBox("Draws the trees of the tiles a TerrainCoordinator on this object streams in, there is none.", MessageType.Warning);
+                return;
             }
-            if (GUILayout.Button("Generate Trees"))
+            EditorGUILayout.LabelField("Trees", $"{treeGenerator.treeCount} in {treeGenerator.tileCount} tiles");
+            if (GUILayout.Button(new GUIContent("Rebuild Trees", "Builds the trees of the streamed in tiles again, after the settings changed.")))
             {
-                treeGenerator.GenerateTrees();
-                SceneView.RepaintAll();
-            }
-            if (GUILayout.Button("Destroy Trees"))
-            {
-                treeGenerator.DestroyTrees();
+                coordinator.RebuildLayer(treeGenerator);
                 SceneView.RepaintAll();
             }
         }

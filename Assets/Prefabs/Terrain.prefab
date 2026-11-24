@@ -86,19 +86,36 @@ MonoBehaviour:
       serializedVersion: 2
       rgba: 2903885
     value: {fileID: 2100000, guid: 2b6d64b92d51b0340b909c011883a5ea, type: 2}
+  _thermalMaterial: {fileID: 11400000, guid: 0fdacb1397a812941a98b5426d9ef0b7, type: 2}
   _defaultUV: {x: 0.5, y: 0.1875}
   _segmentUVs:
   - key: 3
     value: {x: 0.5, y: 0.0625}
   - key: 4
     value: {x: 0.5, y: 0.0625}
-  - key: 5
-    value: {x: 0.5, y: 0.6875}
   - key: 6
     value: {x: 0.5, y: 0.8125}
   - key: 8
     value: {x: 0.5, y: 0.0625}
+  - key: 5
+    value: {x: 0.5, y: 0.875}
   _agricultureUVs: []
+  _useGpuTerrain: 1
+  _segmentSurfaceGroups:
+  - key: 7
+    value: 13
+  - key: 5
+    value: 21
+  - key: 1
+    value: 11
+  - key: 4
+    value: 10
+  - key: 3
+    value: 10
+  - key: 2
+    value: 12
+  _defaultSurfaceGroup: 21
+  _contentUnloaded: 0
 --- !u!114 &9090431782531565541
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -147,6 +164,9 @@ MonoBehaviour:
   _floorRange: {x: 2, y: 2}
   _seed: 0
   _buildings: []
+  _maxDrawDistance: 2000
+  _cellSize: 250
+  _buildingsGenerated: 0
   _gizmoColor: {r: 0.9, g: 0.2, b: 0.15, a: 1}
   _gizmoHeight: 5
 --- !u!114 &5673702877836190889
@@ -174,7 +194,7 @@ MonoBehaviour:
   - {fileID: -1080666238746701981, guid: 61b0d65dc8d2b80458e2f5f8325bbaa7, type: 3}
   - {fileID: 4679645601081331871, guid: 328cd90722a52194f80cf9a79cc54c03, type: 3}
   _treeMaterial: {fileID: 2100000, guid: 146724aea7490d84983525419b5369c5, type: 2}
-  _thermalMaterial: {fileID: 11400000, guid: 0fdacb1397a812941a98b5426d9ef0b7, type: 2}
+  _thermalMaterial: {fileID: 11400000, guid: 2c5eb62af010e924b8fd59e350aa50e0, type: 2}
   _treePrefab: {fileID: 0}
   _sizeRange: {x: 5, y: 7}
   _minTileZoom: 13

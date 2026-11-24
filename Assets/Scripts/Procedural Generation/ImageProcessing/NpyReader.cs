@@ -39,6 +39,35 @@ namespace ProceduralGeneration.ImageProcessing
 
             return data[index];
         }
+
+        /// <summary>
+        /// Bilinear sample of a (rows, cols) height map, <paramref name="u"/> and <paramref name="v"/> in [0, 1] of the
+        /// image (v goes down), pixel centres at .5. Non finite values count as 0.
+        /// </summary>
+        public float SampleBilinear(float u, float v)
+        {
+            int height = shape[0];
+            int width = shape[1];
+            float x = Math.Clamp(u * width - 0.5f, 0, width - 1);
+            float y = Math.Clamp(v * height - 0.5f, 0, height - 1);
+            int x0 = (int)x;
+            int y0 = (int)y;
+            int x1 = Math.Min(x0 + 1, width - 1);
+            int y1 = Math.Min(y0 + 1, height - 1);
+            float tx = x - x0;
+            float ty = y - y0;
+            float top = Lerp(Finite(x0, y0, width), Finite(x1, y0, width), tx);
+            float bottom = Lerp(Finite(x0, y1, width), Finite(x1, y1, width), tx);
+            return Lerp(top, bottom, ty);
+        }
+
+        private float Finite(int x, int y, int width)
+        {
+            float h = data[y * width + x];
+            return float.IsNaN(h) || float.IsInfinity(h) ? 0 : h;
+        }
+
+        private static float Lerp(float a, float b, float t) => a + (b - a) * t;
     }
 
     public static class NpyReader

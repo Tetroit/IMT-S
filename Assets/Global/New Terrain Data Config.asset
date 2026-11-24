@@ -24,7 +24,7 @@ MonoBehaviour:
     radius: 5000
     altitude: 1662
     detailBias: 0.63
-    maxViewDistance: 20000
+    maxViewDistance: 100000
     balance: 1
   center:
     x: 4044155.6588997436
@@ -35,6 +35,192 @@ MonoBehaviour:
   - x: 4264964.492608068
     y: 6103774.286336076
   tiles:
+  - x: 614
+    y: 356
+    zoom: 10
+  - x: 615
+    y: 356
+    zoom: 10
+  - x: 616
+    y: 356
+    zoom: 10
+  - x: 612
+    y: 357
+    zoom: 10
+  - x: 613
+    y: 357
+    zoom: 10
+  - x: 614
+    y: 357
+    zoom: 10
+  - x: 615
+    y: 357
+    zoom: 10
+  - x: 616
+    y: 357
+    zoom: 10
+  - x: 617
+    y: 357
+    zoom: 10
+  - x: 618
+    y: 357
+    zoom: 10
+  - x: 611
+    y: 358
+    zoom: 10
+  - x: 612
+    y: 358
+    zoom: 10
+  - x: 613
+    y: 358
+    zoom: 10
+  - x: 614
+    y: 358
+    zoom: 10
+  - x: 615
+    y: 358
+    zoom: 10
+  - x: 616
+    y: 358
+    zoom: 10
+  - x: 617
+    y: 358
+    zoom: 10
+  - x: 618
+    y: 358
+    zoom: 10
+  - x: 611
+    y: 359
+    zoom: 10
+  - x: 612
+    y: 359
+    zoom: 10
+  - x: 613
+    y: 359
+    zoom: 10
+  - x: 617
+    y: 359
+    zoom: 10
+  - x: 618
+    y: 359
+    zoom: 10
+  - x: 619
+    y: 359
+    zoom: 10
+  - x: 611
+    y: 360
+    zoom: 10
+  - x: 612
+    y: 360
+    zoom: 10
+  - x: 613
+    y: 360
+    zoom: 10
+  - x: 617
+    y: 360
+    zoom: 10
+  - x: 618
+    y: 360
+    zoom: 10
+  - x: 619
+    y: 360
+    zoom: 10
+  - x: 611
+    y: 361
+    zoom: 10
+  - x: 612
+    y: 361
+    zoom: 10
+  - x: 613
+    y: 361
+    zoom: 10
+  - x: 617
+    y: 361
+    zoom: 10
+  - x: 618
+    y: 361
+    zoom: 10
+  - x: 619
+    y: 361
+    zoom: 10
+  - x: 611
+    y: 362
+    zoom: 10
+  - x: 612
+    y: 362
+    zoom: 10
+  - x: 613
+    y: 362
+    zoom: 10
+  - x: 614
+    y: 362
+    zoom: 10
+  - x: 615
+    y: 362
+    zoom: 10
+  - x: 616
+    y: 362
+    zoom: 10
+  - x: 617
+    y: 362
+    zoom: 10
+  - x: 618
+    y: 362
+    zoom: 10
+  - x: 612
+    y: 363
+    zoom: 10
+  - x: 613
+    y: 363
+    zoom: 10
+  - x: 614
+    y: 363
+    zoom: 10
+  - x: 615
+    y: 363
+    zoom: 10
+  - x: 616
+    y: 363
+    zoom: 10
+  - x: 617
+    y: 363
+    zoom: 10
+  - x: 618
+    y: 363
+    zoom: 10
+  - x: 613
+    y: 364
+    zoom: 10
+  - x: 614
+    y: 364
+    zoom: 10
+  - x: 615
+    y: 364
+    zoom: 10
+  - x: 616
+    y: 364
+    zoom: 10
+  - x: 1228
+    y: 718
+    zoom: 11
+  - x: 1229
+    y: 718
+    zoom: 11
+  - x: 1230
+    y: 718
+    zoom: 11
+  - x: 1231
+    y: 718
+    zoom: 11
+  - x: 1232
+    y: 718
+    zoom: 11
+  - x: 1233
+    y: 718
+    zoom: 11
+  - x: 1228
+    y: 719
+    zoom: 11
   - x: 1229
     y: 719
     zoom: 11
@@ -45,13 +231,58 @@ MonoBehaviour:
     y: 719
     zoom: 11
   - x: 1232
+    y: 719
+    zoom: 11
+  - x: 1233
+    y: 719
+    zoom: 11
+  - x: 1228
     y: 720
+    zoom: 11
+  - x: 1232
+    y: 720
+    zoom: 11
+  - x: 1233
+    y: 720
+    zoom: 11
+  - x: 1228
+    y: 721
     zoom: 11
   - x: 1232
     y: 721
     zoom: 11
+  - x: 1233
+    y: 721
+    zoom: 11
+  - x: 1228
+    y: 722
+    zoom: 11
   - x: 1229
     y: 722
+    zoom: 11
+  - x: 1232
+    y: 722
+    zoom: 11
+  - x: 1233
+    y: 722
+    zoom: 11
+  - x: 1228
+    y: 723
+    zoom: 11
+  - x: 1229
+    y: 723
+    zoom: 11
+  - x: 1230
+    y: 723
+    zoom: 11
+  - x: 1231
+    y: 723
+    zoom: 11
+  - x: 1232
+    y: 723
+    zoom: 11
+  - x: 1233
+    y: 723
     zoom: 11
   - x: 2458
     y: 1440
@@ -117,6 +348,9 @@ MonoBehaviour:
     y: 1445
     zoom: 12
   - x: 2462
+    y: 1445
+    zoom: 12
+  - x: 2463
     y: 1445
     zoom: 12
   - x: 4920
@@ -238,3 +472,5 @@ MonoBehaviour:
   colorResolution: 4096
   heightResolution: 1024
   skipExisting: 1
+  bakeSettings: {fileID: 11400000, guid: 6b73673601b856a44b49a3e7a7223312, type: 2}
+  bakedFolder: Test Data/Baked

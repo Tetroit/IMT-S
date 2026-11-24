@@ -1,38 +1,34 @@
 using System;
 using System.Collections.Generic;
-#if UNITY_EDITOR
-using UnityEditor;
-using UnityEditor.SceneManagement;
-#endif
+using IMT.Thermal;
+using ProceduralGeneration.Baking;
 using UnityEngine;
-using UnityEngine.Serialization;
+using UnityEngine.Rendering;
 
 namespace ProceduralGeneration
 {
-    public class HouseGenerator : MonoBehaviour
+    /// <summary>
+    /// Draws a procedural building on every baked house of the tiles the <see cref="TerrainCoordinator"/> on this object
+    /// streams in. Each tile's buildings are baked into one mesh per square cell and drawn per camera like the trees,
+    /// no GameObject per building, and freed again when the tile streams out.
+    /// </summary>
+    [ExecuteAlways]
+    public class HouseGenerator : MonoBehaviour, ITileContentLayer
     {
-        [SerializeField] private SatContext.SatContext _satContext;
-        [SerializeField] private TerrainConfig _terrainConfig;
-
-        [Header("Detection")]
-        [Tooltip("Segmentation id of building pixels (\"building\" class).")]
-        [SerializeField] private int _buildingSegID = 8;
-        [Tooltip("Houses with a smaller area than this, in square metres, are discarded as noise.")]
-        [Min(0f)]
-        [FormerlySerializedAs("_minPixels")]
-        [SerializeField] private float _minArea = 20f;
-        [Tooltip("Diagonal pixels count as adjacent (8-connectivity), otherwise only edges do (4-connectivity).")]
-        [SerializeField] private bool _diagonalAdjacency = false;
-
         [Header("Buildings")]
-        [Tooltip("Prefab with a ProceduralBuildingDrawer, instantiated once per house.")]
+        [Tooltip("Prefab with a ProceduralBuildingDrawer, its settings, layer and thermal material build and draw every " +
+                 "house. Houses are baked into merged meshes, the prefab is never placed in the scene.")]
         [SerializeField] private ProceduralBuildingDrawer _buildingPrefab;
         [Tooltip("Floor count per building including the roof floor, both ends inclusive.")]
         [SerializeField] private Vector2Int _floorRange = new Vector2Int(2, 3);
-        [Tooltip("Seed of the floor counts and building drawer seeds, same seed and houses give the same buildings.")]
-        [SerializeField] private int _seed = 0;
-        // Serialized, unlike the houses, so the buildings can still be destroyed after a domain reload.
-        [SerializeField, HideInInspector] private List<ProceduralBuildingDrawer> _buildings = new List<ProceduralBuildingDrawer>();
+
+        [Header("Level Of Detail")]
+        [Tooltip("Buildings further from the camera than this are not drawn, in metres.")]
+        [Min(0f)]
+        [SerializeField] private float _maxDrawDistance = 2000f;
+        [Tooltip("Buildings are merged and culled per square cell of this size, in metres.")]
+        [Min(1f)]
+        [SerializeField] private float _cellSize = 250f;
 
         [Header("Gizmos")]
         [SerializeField] private Color _gizmoColor = new Color(0.9f, 0.2f, 0.15f);
@@ -41,9 +37,8 @@ namespace ProceduralGeneration
         [SerializeField] private float _gizmoHeight = 5f;
 
         /// <summary>
-        /// Oriented bounding box of one house, in Unity space. The box sits on <see cref="center"/>.y.
+        /// Oriented bounding box of one house, in the coordinator's space. The box sits on <see cref="center"/>.y.
         /// </summary>
-        [Serializable]
         public struct House
         {
             public Vector3 center;
@@ -51,371 +46,332 @@ namespace ProceduralGeneration
             public Quaternion rotation;
             // Local x and z extents, full size not half.
             public Vector2 size;
-            public int pixelCount;
-
-            public bool Overlaps(Vector2 point)
-            {
-                Vector3 dir1 = rotation * Vector3.right;
-                Vector3 dir2 = rotation * Vector3.forward;
-
-                Vector2 dir1Flat = new Vector2(dir1.x, dir1.z);
-                Vector2 dir2Flat = new Vector2(dir2.x, dir2.z);
-
-                Vector2 cornerToCenter = (dir1Flat * size.x + dir2Flat * size.y) * 0.5f;
-
-                Vector2 corner = new Vector2(center.x, center.z) - cornerToCenter;
-                Vector2 local = point - corner;
-
-                float fac1 = Vector2.Dot(local, dir1Flat);
-                float fac2 = Vector2.Dot(local, dir2Flat);
-
-                return fac1 >= 0 && fac1 <= size.x &&
-                       fac2 >= 0 && fac2 <= size.y;
-            }
         }
 
-        // Not serialized, like the sat images it is gone after a domain reload.
-        private readonly List<House> _houses = new List<House>();
+        private class BuildingCell
+        {
+            // Coordinator space, every house of the cell in one mesh.
+            public Mesh mesh;
+            // Submesh i is drawn with materials[i].
+            public Material[] materials;
+            public Bounds worldBounds;
+        }
+
+        private class TileBuildings
+        {
+            public House[] houses;
+            public readonly List<BuildingCell> cells = new List<BuildingCell>();
+            public int buildingCount;
+        }
+
+        // Nothing is serialized, the tiles stream in again after a domain reload or scene load.
+        private readonly Dictionary<TileBounds, TileBuildings> _tiles = new Dictionary<TileBounds, TileBuildings>();
+        private Matrix4x4 _cellsLocalToWorld;
+        // Thermal properties of every draw, null without a thermal material.
+        private MaterialPropertyBlock _properties;
+        private TerrainCoordinator _coordinator;
         // Each house is 12 edges, 24 points.
         private Vector3[] _gizmoLines;
+        private static readonly Plane[] FrustumPlanes = new Plane[6];
 
-        public IReadOnlyList<House> houses => _houses;
-        public IReadOnlyList<ProceduralBuildingDrawer> buildings => _buildings;
+        public int tileCount => _tiles.Count;
 
-
-        public bool OverlapsHouses(Vector2 point)
+        public int houseCount
         {
-            foreach (var house in houses)
+            get
             {
-                if (house.Overlaps(point)) return true;
+                int count = 0;
+                foreach (var tile in _tiles.Values)
+                    count += tile.houses.Length;
+                return count;
             }
-            return false;
+        }
+
+        public int buildingCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (var tile in _tiles.Values)
+                    count += tile.buildingCount;
+                return count;
+            }
+        }
+
+        public int cellCount
+        {
+            get
+            {
+                int count = 0;
+                foreach (var tile in _tiles.Values)
+                    count += tile.cells.Count;
+                return count;
+            }
+        }
+
+        private TerrainCoordinator coordinator => _coordinator != null ? _coordinator : _coordinator = GetComponent<TerrainCoordinator>();
+        private float meterScale => coordinator != null && coordinator.terrainConfig != null ? coordinator.terrainConfig.GetMeterScale() : 1f;
+
+        private void OnEnable()
+        {
+            RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+            if (coordinator != null && gameObject.scene.IsValid())
+                coordinator.ReplayContent(this);
+        }
+
+        private void OnDisable()
+        {
+            RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+            // The meshes are not assets, nothing would free them after a domain reload.
+            RemoveAllTiles();
         }
 
         /// <summary>
-        /// Points the generator at the given sources, used by <see cref="TerrainGenerator.RunPipeline"/>.
+        /// Builds every house of the tile with a hidden copy of <see cref="_buildingPrefab"/> and merges them into one mesh
+        /// per cell with a submesh per material. The same baked houses and prefab give the same buildings.
         /// </summary>
-        /// <returns>True if anything changed.</returns>
-        public bool BindSources(SatContext.SatContext satContext, TerrainConfig terrainConfig, int seed)
+        public void AddTile(TileContent tile)
         {
-            bool changed = _satContext != satContext || _terrainConfig != terrainConfig || _seed != seed;
-            _satContext = satContext;
-            _terrainConfig = terrainConfig;
-            _seed = seed;
-            return changed;
-        }
-
-        /// <summary>
-        /// Replaces the houses, e.g. with ones loaded from a cache instead of <see cref="FindHouses"/>.
-        /// </summary>
-        public void SetHouses(IEnumerable<House> houses)
-        {
-            _houses.Clear();
-            _houses.AddRange(houses);
-            _gizmoLines = null;
-        }
-
-        /// <summary>
-        /// Splits building pixels into connected components, discards the ones smaller than <see cref="_minArea"/>
-        /// and fits an oriented bounding box to each remaining one with PCA.
-        /// </summary>
-        /// <returns>False if the inputs are missing.</returns>
-        public bool FindHouses()
-        {
-            if (_satContext == null)
-            {
-                Logger.Logger.LogError($"Sat context is null", "ProcGen", this);
-                return false;
-            }
-            if (_terrainConfig == null)
-            {
-                Logger.Logger.LogError($"Terrain config is null", "ProcGen", this);
-                return false;
-            }
-            var segmentation = _satContext.segmentationImage;
-            // Image data is not serialized, it is gone after a domain reload.
-            if (segmentation == null || segmentation.data == null)
-            {
-                Logger.Logger.LogError($"Segmentation image is not loaded", "ProcGen", this);
-                return false;
-            }
-            var heightmap = _satContext.heightmapImage;
-            bool hasHeightmap = heightmap != null && heightmap.data != null && heightmap.shape != null && heightmap.shape.Length >= 2;
-            if (!hasHeightmap)
-                Logger.Logger.LogWarning($"Heightmap is not loaded, houses are placed at height 0", "ProcGen", this);
-
-            int imageWidth = segmentation.width;
-            int imageHeight = segmentation.height;
-
-            // Same pixel -> world mapping as TerrainGenerator.CreateMeshForContext.
-            double[] bounds = _satContext.GetWorldSpaceBounds(_terrainConfig.origin);
-            double pixelSizeX = (bounds[2] - bounds[0]) / imageWidth;
-            double pixelSizeY = (bounds[3] - bounds[1]) / imageHeight;
-            float heightScale = _terrainConfig.GetMeterScale();
-            // Tiles of different zoom have different pixel sizes, so the minimum area is in square metres.
-            double pixelArea = pixelSizeX * pixelSizeY * _terrainConfig.scale * _terrainConfig.scale / ((double)heightScale * heightScale);
-            int minPixels = Math.Max(1, (int)Math.Ceiling(_minArea / pixelArea));
-
-            int[] offsetsX = _diagonalAdjacency ? new[] { 1, -1, 0, 0, 1, 1, -1, -1 } : new[] { 1, -1, 0, 0 };
-            int[] offsetsY = _diagonalAdjacency ? new[] { 0, 0, 1, -1, 1, -1, 1, -1 } : new[] { 0, 0, 1, -1 };
-
-            bool[] visited = new bool[(long)imageWidth * imageHeight];
-            // Pixel indices of the current house, also used as the flood fill queue.
-            var pixels = new List<int>();
-            int discarded = 0;
-
-            _houses.Clear();
-            for (int start = 0; start < visited.Length; start++)
-            {
-                if (visited[start] || segmentation.data[start * segmentation.channels] != _buildingSegID)
-                    continue;
-
-                // Breadth first flood fill, the list grows while it is walked.
-                pixels.Clear();
-                pixels.Add(start);
-                visited[start] = true;
-                for (int head = 0; head < pixels.Count; head++)
-                {
-                    int x = pixels[head] % imageWidth;
-                    int y = pixels[head] / imageWidth;
-                    for (int i = 0; i < offsetsX.Length; i++)
-                    {
-                        int nx = x + offsetsX[i];
-                        int ny = y + offsetsY[i];
-                        if (nx < 0 || ny < 0 || nx >= imageWidth || ny >= imageHeight)
-                            continue;
-                        int neighbour = ny * imageWidth + nx;
-                        if (visited[neighbour] || segmentation.Get(nx, ny) != _buildingSegID)
-                            continue;
-                        visited[neighbour] = true;
-                        pixels.Add(neighbour);
-                    }
-                }
-
-                if (pixels.Count < minPixels)
-                {
-                    discarded++;
-                    continue;
-                }
-
-                FitBox(pixels, imageWidth, out Vector2 center, out float angle, out Vector2 size);
-
-                float height = hasHeightmap ? heightScale * TreeGenerator.SampleHeight(heightmap, center.x / imageWidth, center.y / imageHeight) : 0;
-                _houses.Add(new House
-                {
-                    // Image y goes down so unity z goes negative.
-                    center = new Vector3(
-                        (float)((bounds[0] + center.x * pixelSizeX) * _terrainConfig.scale),
-                        height,
-                        (float)((bounds[3] - center.y * pixelSizeY) * _terrainConfig.scale)),
-                    // Flipping y turns the image's clockwise angle into Unity's clockwise-from-above yaw,
-                    // yaw a maps local x to (cos a, 0, -sin a), which is the image axis (cos a, sin a) with y flipped.
-                    rotation = Quaternion.Euler(0, angle * Mathf.Rad2Deg, 0),
-                    size = new Vector2(
-                        (float)(size.x * pixelSizeX * _terrainConfig.scale),
-                        (float)(size.y * pixelSizeY * _terrainConfig.scale)),
-                    pixelCount = pixels.Count,
-                });
-            }
-
-            _gizmoLines = null;
-
-            Logger.Logger.Log($"Found {_houses.Count.ToString()} houses, discarded {discarded.ToString()} smaller than {_minArea} m² ({minPixels.ToString()} pixels)", "ProcGen");
-            return true;
-        }
-
-        /// <summary>
-        /// PCA box fit in pixel space. The principal axis is the eigenvector of the pixel covariance with the largest
-        /// eigenvalue, the box is the pixel squares' extent along it and its perpendicular.
-        /// </summary>
-        /// <param name="angle">Principal axis angle in radians, from image x towards image y.</param>
-        /// <param name="size">Box size along the principal axis (x) and the perpendicular one (y).</param>
-        private static void FitBox(List<int> pixels, int imageWidth, out Vector2 center, out float angle, out Vector2 size)
-        {
-            // Doubles, the sums of squares lose precision in floats for large houses.
-            double meanX = 0, meanY = 0;
-            foreach (int pixel in pixels)
-            {
-                // Pixel centers are at .5.
-                meanX += pixel % imageWidth + 0.5;
-                meanY += pixel / imageWidth + 0.5;
-            }
-            meanX /= pixels.Count;
-            meanY /= pixels.Count;
-
-            double covXX = 0, covXY = 0, covYY = 0;
-            foreach (int pixel in pixels)
-            {
-                double dx = pixel % imageWidth + 0.5 - meanX;
-                double dy = pixel / imageWidth + 0.5 - meanY;
-                covXX += dx * dx;
-                covXY += dx * dy;
-                covYY += dy * dy;
-            }
-
-            // Closed form eigenvector angle of the symmetric 2x2 covariance, the 1/n factor cancels out.
-            // Isotropic shapes (squares, single pixels) give atan2(0, 0) = 0, an axis aligned box.
-            double theta = 0.5 * Math.Atan2(2 * covXY, covXX - covYY);
-            double cos = Math.Cos(theta);
-            double sin = Math.Sin(theta);
-
-            double minU = double.MaxValue, maxU = double.MinValue;
-            double minV = double.MaxValue, maxV = double.MinValue;
-            foreach (int pixel in pixels)
-            {
-                double dx = pixel % imageWidth + 0.5 - meanX;
-                double dy = pixel / imageWidth + 0.5 - meanY;
-                double u = dx * cos + dy * sin;
-                double v = -dx * sin + dy * cos;
-                minU = Math.Min(minU, u);
-                maxU = Math.Max(maxU, u);
-                minV = Math.Min(minV, v);
-                maxV = Math.Max(maxV, v);
-            }
-
-            // Projected pixel centers miss half a pixel on each side, a unit square projects to |cos| + |sin| on both axes.
-            double pad = 0.5 * (Math.Abs(cos) + Math.Abs(sin));
-            minU -= pad;
-            maxU += pad;
-            minV -= pad;
-            maxV += pad;
-
-            // Box center is the middle of the extents, not the mean, since shapes are not symmetric.
-            double midU = (minU + maxU) / 2;
-            double midV = (minV + maxV) / 2;
-            center = new Vector2(
-                (float)(meanX + midU * cos - midV * sin),
-                (float)(meanY + midU * sin + midV * cos));
-            angle = (float)theta;
-            size = new Vector2((float)(maxU - minU), (float)(maxV - minV));
-        }
-
-        /// <summary>
-        /// Instantiates <see cref="_buildingPrefab"/> on every house box, replacing the previously generated buildings.
-        /// </summary>
-        public void GenerateBuildings()
-        {
-            if (_buildingPrefab == null)
-            {
-                Logger.Logger.LogError($"Building prefab is null", "ProcGen", this);
+            RemoveTile(tile.key);
+            if (tile.houses == null || tile.houses.Length == 0)
                 return;
-            }
-            if (_terrainConfig == null)
+            if (_buildingPrefab == null || _buildingPrefab.buildingAsset == null)
             {
-                Logger.Logger.LogError($"Terrain config is null", "ProcGen", this);
-                return;
-            }
-            if (_houses.Count == 0)
-            {
-                Logger.Logger.LogWarning($"No houses, run Find Houses first", "ProcGen", this);
+                Logger.Logger.LogError(_buildingPrefab == null
+                    ? "Building prefab is null, no buildings are drawn"
+                    : $"Building prefab {_buildingPrefab.name} has no building asset, no buildings are drawn", "ProcGen", this);
                 return;
             }
 
-            DestroyBuildings();
+            var buildings = new TileBuildings { houses = new House[tile.houses.Length] };
+            for (int i = 0; i < tile.houses.Length; i++)
+                buildings.houses[i] = tile.space.ToHouse(tile.houses[i]);
 
             // Building modules are in metres, the scale brings them to Unity units so the box size is passed in metres.
-            float meterScale = _terrainConfig.GetMeterScale();
-            // Own generator, the drawers reseed UnityEngine.Random on every rebuild.
-            var random = new System.Random(_seed);
+            float meterScale = tile.space.meterScale;
+            float cellSize = _cellSize * meterScale;
             int minFloors = Mathf.Max(1, Mathf.Min(_floorRange.x, _floorRange.y));
             int maxFloors = Mathf.Max(1, Mathf.Max(_floorRange.x, _floorRange.y));
 
-            for (int i = 0; i < _houses.Count; i++)
+            // Cell -> material -> houses' submeshes drawn with it, materials in first use order.
+            var cells = new Dictionary<Vector2Int, (List<Material> materials, List<List<CombineInstance>> parts)>();
+            var houseMeshes = new List<Mesh>(buildings.houses.Length);
+            // Never saved or shown, its Update never runs before it is destroyed below.
+            ProceduralBuildingDrawer builder = Instantiate(_buildingPrefab);
+            builder.gameObject.hideFlags = HideFlags.HideAndDontSave;
+            try
             {
-                House house = _houses[i];
-                ProceduralBuildingDrawer building = InstantiateBuilding();
-                building.name = $"Building {i.ToString()}";
-                building.transform.SetPositionAndRotation(house.center, house.rotation);
-                building.transform.localScale = Vector3.one * meterScale;
-                // Keeps the world scale, the generator itself may be scaled.
-                building.transform.SetParent(transform, true);
+                for (int i = 0; i < buildings.houses.Length; i++)
+                {
+                    House house = buildings.houses[i];
+                    // Own generator per house, the drawer reseeds UnityEngine.Random on every rebuild.
+                    var random = new System.Random(unchecked((int)tile.houses[i].seed));
+                    builder.floors = random.Next(minFloors, maxFloors + 1);
+                    builder.seed = random.Next();
+                    builder.setRectangle(house.size / meterScale);
+                    Mesh houseMesh = builder.bakeMesh(out Material[] materials);
+                    if (houseMesh == null)
+                        continue;
+                    houseMeshes.Add(houseMesh);
 
-                building.floors = random.Next(minFloors, maxFloors + 1);
-                building.seed = random.Next();
-                building.setRectangle(house.size / meterScale);
-                _buildings.Add(building);
+                    Matrix4x4 matrix = Matrix4x4.TRS(house.center, house.rotation, Vector3.one * meterScale);
+                    var key = new Vector2Int(Mathf.FloorToInt(house.center.x / cellSize), Mathf.FloorToInt(house.center.z / cellSize));
+                    if (!cells.TryGetValue(key, out var cell))
+                    {
+                        cell = (new List<Material>(), new List<List<CombineInstance>>());
+                        cells[key] = cell;
+                    }
+                    for (int submesh = 0; submesh < materials.Length; submesh++)
+                    {
+                        int index = cell.materials.IndexOf(materials[submesh]);
+                        if (index < 0)
+                        {
+                            index = cell.materials.Count;
+                            cell.materials.Add(materials[submesh]);
+                            cell.parts.Add(new List<CombineInstance>());
+                        }
+                        cell.parts[index].Add(new CombineInstance { mesh = houseMesh, subMeshIndex = submesh, transform = matrix });
+                    }
+                }
+
+                foreach (var pair in cells)
+                {
+                    var cell = new BuildingCell
+                    {
+                        mesh = MeshBuilderHelper.combineIntoSubmeshes(pair.Value.parts, $"Buildings {tile.key.zoom}-{tile.key.x}-{tile.key.y} {pair.Key}"),
+                        materials = pair.Value.materials.ToArray(),
+                    };
+                    cell.mesh.hideFlags = HideFlags.HideAndDontSave;
+                    // Only drawn from now on, frees the CPU copy.
+                    cell.mesh.UploadMeshData(true);
+                    cell.worldBounds = TreeGenerator.TransformBounds(_cellsLocalToWorld, cell.mesh.bounds);
+                    buildings.cells.Add(cell);
+                }
+            }
+            finally
+            {
+                // Not deferred, a play mode Destroy would let its Update draw the last house for a frame.
+                DestroyImmediate(builder.gameObject);
+                foreach (var mesh in houseMeshes)
+                    DestroyUnityObject(mesh);
             }
 
-#if UNITY_EDITOR
-            if (!Application.isPlaying)
-                EditorSceneManager.MarkSceneDirty(gameObject.scene);
-#endif
-            Logger.Logger.Log($"Generated {_buildings.Count.ToString()} buildings", "ProcGen");
+            buildings.buildingCount = houseMeshes.Count;
+            _tiles[tile.key] = buildings;
+            if (_cellsLocalToWorld != transform.localToWorldMatrix)
+                UpdateWorldBounds();
+            _gizmoLines = null;
         }
 
-        private ProceduralBuildingDrawer InstantiateBuilding()
+        public void RemoveTile(TileBounds key)
         {
-#if UNITY_EDITOR
-            // Keeps the prefab link in edit mode, so changes to the prefab reach every building.
-            if (!Application.isPlaying && PrefabUtility.IsPartOfPrefabAsset(_buildingPrefab))
-            {
-                var instance = (GameObject)PrefabUtility.InstantiatePrefab(_buildingPrefab.gameObject);
-                return instance.GetComponent<ProceduralBuildingDrawer>();
-            }
-#endif
-            return Instantiate(_buildingPrefab);
+            if (!_tiles.TryGetValue(key, out var tile))
+                return;
+            foreach (var cell in tile.cells)
+                DestroyUnityObject(cell.mesh);
+            _tiles.Remove(key);
+            _gizmoLines = null;
         }
 
-        public void DestroyBuildings()
+        public void RemoveAllTiles()
         {
-            foreach (var building in _buildings)
+            foreach (var tile in _tiles.Values)
             {
-                // Already gone if it was deleted by hand.
-                if (building == null)
-                    continue;
-#if UNITY_EDITOR
-                DestroyImmediate(building.gameObject);
-#else
-                Destroy(building.gameObject);
-#endif
+                foreach (var cell in tile.cells)
+                    DestroyUnityObject(cell.mesh);
             }
-            _buildings.Clear();
+            _tiles.Clear();
+            _gizmoLines = null;
+        }
 
-#if UNITY_EDITOR
-            if (!Application.isPlaying)
-                EditorSceneManager.MarkSceneDirty(gameObject.scene);
-#endif
+        private static void DestroyUnityObject(UnityEngine.Object obj)
+        {
+            if (obj == null)
+                return;
+            if (Application.isPlaying)
+                Destroy(obj);
+            else
+                DestroyImmediate(obj);
+        }
+
+        private void UpdateWorldBounds()
+        {
+            Matrix4x4 localToWorld = transform.localToWorldMatrix;
+            foreach (var tile in _tiles.Values)
+            {
+                foreach (var cell in tile.cells)
+                    cell.worldBounds = TreeGenerator.TransformBounds(localToWorld, cell.mesh.bounds);
+            }
+            _cellsLocalToWorld = localToWorld;
+        }
+
+        /// <summary>
+        /// Draws the cells in view of <paramref name="camera"/> and within <see cref="_maxDrawDistance"/>, one draw per
+        /// cell and material.
+        /// </summary>
+        private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
+        {
+            if (_tiles.Count == 0 || camera.cameraType == CameraType.Preview)
+                return;
+            if (transform.localToWorldMatrix != _cellsLocalToWorld)
+                UpdateWorldBounds();
+
+            GeometryUtility.CalculateFrustumPlanes(camera, FrustumPlanes);
+            Vector3 cameraPosition = camera.transform.position;
+            float maxDistance = _maxDrawDistance * meterScale;
+            float maxDistanceSqr = maxDistance * maxDistance;
+            var renderParams = new RenderParams
+            {
+                camera = camera,
+                // The building GameObjects had the prefab's layer.
+                layer = _buildingPrefab != null ? _buildingPrefab.gameObject.layer : gameObject.layer,
+                // Same as a MeshRenderer, 0 would hide the buildings from passes that filter by layer.
+                renderingLayerMask = RenderingLayerMask.defaultRenderingLayerMask,
+                shadowCastingMode = ShadowCastingMode.On,
+                receiveShadows = true,
+                matProps = ThermalProperties(),
+            };
+
+            foreach (var tile in _tiles.Values)
+            {
+                foreach (var cell in tile.cells)
+                {
+                    if (cell.worldBounds.SqrDistance(cameraPosition) > maxDistanceSqr)
+                        continue;
+                    if (!GeometryUtility.TestPlanesAABB(FrustumPlanes, cell.worldBounds))
+                        continue;
+                    renderParams.worldBounds = cell.worldBounds;
+                    for (int submesh = 0; submesh < cell.materials.Length; submesh++)
+                    {
+                        // Deleted since the bake.
+                        if (cell.materials[submesh] == null)
+                            continue;
+                        renderParams.material = cell.materials[submesh];
+                        Graphics.RenderMesh(renderParams, cell.mesh, submesh, _cellsLocalToWorld);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// The thermal pass replaces every material with Thermal/Base and reads the per draw property block, so every
+        /// draw carries the prefab's thermal material like the building drawers did. Refilled every frame so edits to
+        /// it show up without rebuilding, null without one.
+        /// </summary>
+        private MaterialPropertyBlock ThermalProperties()
+        {
+            ThermalMaterial thermalMaterial = _buildingPrefab != null ? _buildingPrefab.thermalMaterial : null;
+            if (thermalMaterial == null)
+                return null;
+            if (_properties == null)
+                _properties = new MaterialPropertyBlock();
+            thermalMaterial.WriteTo(_properties);
+            return _properties;
         }
 
         private void OnDrawGizmosSelected()
         {
-            if (_houses.Count == 0)
+            if (_tiles.Count == 0)
                 return;
 
             // One line list for all boxes, stays fast for large house counts.
-            if (_gizmoLines == null || _gizmoLines.Length != _houses.Count * 24)
+            if (_gizmoLines == null)
             {
-                _gizmoLines = new Vector3[_houses.Count * 24];
+                _gizmoLines = new Vector3[houseCount * 24];
                 var corners = new Vector3[8];
-                Vector3 up = Vector3.up * (_terrainConfig != null ? _gizmoHeight * _terrainConfig.GetMeterScale() : _gizmoHeight);
-                for (int i = 0; i < _houses.Count; i++)
+                Vector3 up = Vector3.up * (_gizmoHeight * meterScale);
+                int line = 0;
+                foreach (var tile in _tiles.Values)
                 {
-                    House house = _houses[i];
-                    Vector3 halfX = house.rotation * Vector3.right * (house.size.x / 2);
-                    Vector3 halfZ = house.rotation * Vector3.forward * (house.size.y / 2);
-                    // Bottom ring 0-3, top ring 4-7.
-                    corners[0] = house.center - halfX - halfZ;
-                    corners[1] = house.center + halfX - halfZ;
-                    corners[2] = house.center + halfX + halfZ;
-                    corners[3] = house.center - halfX + halfZ;
-                    for (int c = 0; c < 4; c++)
-                        corners[c + 4] = corners[c] + up;
-
-                    int line = i * 24;
-                    for (int c = 0; c < 4; c++)
+                    foreach (House house in tile.houses)
                     {
-                        int next = (c + 1) % 4;
-                        _gizmoLines[line++] = corners[c];
-                        _gizmoLines[line++] = corners[next];
-                        _gizmoLines[line++] = corners[c + 4];
-                        _gizmoLines[line++] = corners[next + 4];
-                        _gizmoLines[line++] = corners[c];
-                        _gizmoLines[line++] = corners[c + 4];
+                        Vector3 halfX = house.rotation * Vector3.right * (house.size.x / 2);
+                        Vector3 halfZ = house.rotation * Vector3.forward * (house.size.y / 2);
+                        // Bottom ring 0-3, top ring 4-7.
+                        corners[0] = house.center - halfX - halfZ;
+                        corners[1] = house.center + halfX - halfZ;
+                        corners[2] = house.center + halfX + halfZ;
+                        corners[3] = house.center - halfX + halfZ;
+                        for (int c = 0; c < 4; c++)
+                            corners[c + 4] = corners[c] + up;
+
+                        for (int c = 0; c < 4; c++)
+                        {
+                            int next = (c + 1) % 4;
+                            _gizmoLines[line++] = corners[c];
+                            _gizmoLines[line++] = corners[next];
+                            _gizmoLines[line++] = corners[c + 4];
+                            _gizmoLines[line++] = corners[next + 4];
+                            _gizmoLines[line++] = corners[c];
+                            _gizmoLines[line++] = corners[c + 4];
+                        }
                     }
                 }
             }
             Gizmos.color = _gizmoColor;
+            Gizmos.matrix = transform.localToWorldMatrix;
             Gizmos.DrawLineList(_gizmoLines);
+            Gizmos.matrix = Matrix4x4.identity;
         }
 
         private void OnValidate()

@@ -1,73 +1,39 @@
-using System;
 using System.Collections.Generic;
 using IMT.Thermal;
-#if UNITY_EDITOR
-using UnityEditor;
-#endif
+using ProceduralGeneration.Baking;
 using UnityEngine;
 using UnityEngine.Rendering;
 
 namespace ProceduralGeneration
 {
     /// <summary>
-    /// Distributes tree points over the forest segment and draws them with GPU instancing, no GameObject per tree.
-    /// Trees are grouped in square cells, a cell is skipped per camera when it is out of view or further than
-    /// <see cref="_maxDrawDistance"/>.
+    /// Draws the baked trees of the tiles the <see cref="TerrainCoordinator"/> on this object streams in, with GPU
+    /// instancing, no GameObject per tree. Trees are grouped in the bake's cells, a cell is skipped per camera when it
+    /// is out of view or further than <see cref="_maxDrawDistance"/>.
     /// </summary>
     [ExecuteAlways]
-    public class TreeGenerator : MonoBehaviour
+    public class TreeGenerator : MonoBehaviour, ITileContentLayer
     {
-        [SerializeField] private SatContext.SatContext _satContext;
-        [SerializeField] private TerrainConfig _terrainConfig;
-        [SerializeField] private HouseGenerator _houseGenerator;
-
-        [Header("Distribution")]
-        [Tooltip("Segmentation id of forest pixels (\"tree\" class).")]
-        [SerializeField] private int _forestSegID = 5;
-        [Tooltip("Minimum distance between two points, in metres.")]
-        [Min(0.01f)]
-        [SerializeField] private float _radius = 5f;
-        [Tooltip("Points closer than this to another segment are rejected, in metres. 0 disables.")]
-        [Min(0f)]
-        [SerializeField] private float _margin = 2f;
-        [Tooltip("Candidates tried around each point before it is retired (Bridson's k).")]
-        [Range(1, 64)]
-        [SerializeField] private int _maxAttempts = 30;
-        [Tooltip("Seed of the point distribution and the tree sizes, same seed and inputs give the same trees.")]
-        [SerializeField] private int _seed = 0;
         [Header("Trees")]
-        [Tooltip("Tree meshes, every tree picks one at random. Every submesh is drawn with the tree material.")]
+        [Tooltip("Tree meshes, every tree picks one with its baked variant. Every submesh is drawn with the tree material.")]
         [SerializeField] private List<Mesh> _treeMeshes = new List<Mesh>();
         [Tooltip("Material of every tree mesh, GPU instancing must be enabled on it.")]
         [SerializeField] private Material _treeMaterial;
         [Tooltip("Thermal properties of the trees, passed to every draw like a ThermalObject. Empty = the thermal shader's defaults.")]
         [SerializeField] private ThermalMaterial _thermalMaterial;
-        // Prefab before the mesh pool, its mesh, material and thermal material move to the fields above.
-        [SerializeField, HideInInspector] private GameObject _treePrefab;
-        [Tooltip("Random uniform scale range of a tree, in metres per mesh unit.")]
+        [Tooltip("Uniform scale range of a tree, in metres per mesh unit, picked by its baked scale.")]
         [SerializeField] private Vector2 _sizeRange = new Vector2(5f, 10f);
 
         [Header("Level Of Detail")]
-        [Tooltip("Tiles with a lower zoom (larger tiles) get no trees, not even points. A zoom 13 tile is about 4.9 km " +
-                 "wide at the equator, every zoom below doubles that. Tiles without a zoom in their metadata always get trees.")]
-        [SerializeField] private int _minTileZoom = 13;
         [Tooltip("Trees further from the camera than this are not drawn, in metres.")]
         [Min(0f)]
         [SerializeField] private float _maxDrawDistance = 2000f;
-        [Tooltip("Trees are culled per square cell of this size, in metres.")]
-        [Min(1f)]
-        [SerializeField] private float _cellSize = 250f;
 
         [Header("Gizmos")]
         [SerializeField] private Color _gizmoColor = new Color(0.1f, 0.8f, 0.2f);
-
-        // Nothing drawn is serialized, the trees are restored from the trees cache after a domain reload or scene load.
-        [SerializeField, HideInInspector] private bool _treesGenerated;
-
-        // Not serialized, like the sat images it is gone after a domain reload.
-        private readonly List<Vector3> _points = new List<Vector3>();
-        // Point i is drawn as the line [2i, 2i+1].
-        private Vector3[] _gizmoLines;
+        [Tooltip("Height of the line drawn on every tree, in metres.")]
+        [Min(0f)]
+        [SerializeField] private float _gizmoHeight = 5f;
 
         // Instances per draw call, the instancing limit of most platforms.
         private const int MaxInstancesPerDraw = 1023;
@@ -75,7 +41,7 @@ namespace ProceduralGeneration
         private class TreeBatch
         {
             public Mesh mesh;
-            // Generator space, world is recomputed from it when the transform moves.
+            // Coordinator space, world is recomputed from it when the transform moves.
             public Matrix4x4[] local;
             public Matrix4x4[] world;
         }
@@ -87,458 +53,153 @@ namespace ProceduralGeneration
             public readonly List<TreeBatch> batches = new List<TreeBatch>();
         }
 
-        private readonly List<TreeCell> _cells = new List<TreeCell>();
+        private class TileTrees
+        {
+            public readonly List<TreeCell> cells = new List<TreeCell>();
+            public int count;
+        }
+
+        // Nothing is serialized, the tiles stream in again after a domain reload or scene load.
+        private readonly Dictionary<TileBounds, TileTrees> _tiles = new Dictionary<TileBounds, TileTrees>();
         private Matrix4x4 _cellsLocalToWorld;
         // Thermal properties of every draw, null without a thermal material.
         private MaterialPropertyBlock _properties;
-        private int _treeCount;
+        private TerrainCoordinator _coordinator;
+        // Tree i is drawn as the line [2i, 2i+1], in coordinator space.
+        private Vector3[] _gizmoLines;
         private static readonly Plane[] FrustumPlanes = new Plane[6];
 
-        public IReadOnlyList<Vector3> points => _points;
-        public int treeCount => _treeCount;
+        public int tileCount => _tiles.Count;
 
-        /// <summary>Zoom of the sat context tile, -1 if its metadata has none.</summary>
-        public int tileZoom
+        public int treeCount
         {
             get
             {
-                var tile = _satContext != null ? _satContext.metadata?.export?.tile : null;
-                // Unity serialization leaves an empty tile instead of null, no real tile is zoom 0.
-                return tile != null && tile.z > 0 ? tile.z : -1;
+                int count = 0;
+                foreach (var tile in _tiles.Values)
+                    count += tile.count;
+                return count;
             }
         }
 
-        /// <summary>False for tiles below <see cref="_minTileZoom"/>, they get no trees.</summary>
-        public bool allowsTrees => tileZoom < 0 || tileZoom >= _minTileZoom;
-        public int minTileZoom => _minTileZoom;
-
-        private float meterScale => _terrainConfig != null ? _terrainConfig.GetMeterScale() : 1f;
+        private TerrainCoordinator coordinator => _coordinator != null ? _coordinator : _coordinator = GetComponent<TerrainCoordinator>();
+        private float meterScale => coordinator != null && coordinator.terrainConfig != null ? coordinator.terrainConfig.GetMeterScale() : 1f;
 
         private void OnEnable()
         {
-            MigrateTreePrefab();
             RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
-            // Prefab assets are never rendered.
-            if (_treesGenerated && _cells.Count == 0 && gameObject.scene.IsValid())
-                RestoreFromCache();
+            if (coordinator != null && gameObject.scene.IsValid())
+                coordinator.ReplayContent(this);
         }
 
         private void OnDisable()
         {
             RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
-        }
-
-        private void OnValidate()
-        {
-            // Also runs on prefab assets, OnEnable does not.
-            MigrateTreePrefab();
-        }
-
-        /// <summary>Moves the mesh, material and thermal material of the old <see cref="_treePrefab"/> to the mesh pool fields.</summary>
-        private void MigrateTreePrefab()
-        {
-            if (_treePrefab == null)
-                return;
-            var filter = _treePrefab.GetComponentInChildren<MeshFilter>(true);
-            if (filter != null && filter.sharedMesh != null && !_treeMeshes.Contains(filter.sharedMesh))
-            {
-                _treeMeshes.Add(filter.sharedMesh);
-                if (filter.transform != _treePrefab.transform && !IsIdentity(_treePrefab.transform.worldToLocalMatrix * filter.transform.localToWorldMatrix))
-                    Logger.Logger.LogWarning($"Mesh {filter.sharedMesh.name} is moved, rotated or scaled inside tree prefab {_treePrefab.name}, the mesh pool draws it without that", "ProcGen", this);
-            }
-            var renderer = filter != null ? filter.GetComponent<MeshRenderer>() : null;
-            if (_treeMaterial == null && renderer != null)
-                _treeMaterial = renderer.sharedMaterial;
-            var thermal = filter != null ? filter.GetComponent<ThermalObject>() : null;
-            if (_thermalMaterial == null && thermal != null)
-                _thermalMaterial = thermal.material;
-            _treePrefab = null;
-#if UNITY_EDITOR
-            EditorUtility.SetDirty(this);
-#endif
-        }
-
-        private static bool IsIdentity(Matrix4x4 matrix)
-        {
-            const float tolerance = 1e-4f;
-            for (int i = 0; i < 16; i++)
-            {
-                if (Mathf.Abs(matrix[i] - Matrix4x4.identity[i]) > tolerance)
-                    return false;
-            }
-            return true;
+            RemoveAllTiles();
         }
 
         /// <summary>
-        /// Rebuilds the drawn trees from the trees cache, nothing is drawn after a domain reload or scene load otherwise.
+        /// Instanced trees on the tile's baked trees: the baked variant picks the mesh of <see cref="_treeMeshes"/> and
+        /// the baked scale the size in <see cref="_sizeRange"/>.
         /// </summary>
-        private void RestoreFromCache()
+        public void AddTile(TileContent tile)
         {
-            if (_satContext == null || _terrainConfig == null || !allowsTrees)
+            RemoveTile(tile.key);
+            BakedTrees baked = tile.trees;
+            if (baked == null || baked.trees.Length == 0)
                 return;
-            if (!PipelineCache.TryLoad(_satContext.treesCachePath, _terrainConfig, out TreesCache cache))
+            if (_treeMaterial == null || !_treeMaterial.enableInstancing)
             {
-                Logger.Logger.LogWarning($"Trees of {name} could not be restored from {_satContext.treesCachePath}, run the pipeline again", "ProcGen", this);
-                return;
-            }
-            SetPoints(cache.points);
-            GenerateTrees();
-        }
-
-        /// <summary>
-        /// Points the generator at the given sources, used by <see cref="TerrainGenerator.RunPipeline"/>.
-        /// A null <paramref name="houseGenerator"/> keeps the current one.
-        /// </summary>
-        /// <returns>True if anything changed.</returns>
-        public bool BindSources(SatContext.SatContext satContext, TerrainConfig terrainConfig, HouseGenerator houseGenerator, int seed)
-        {
-            if (houseGenerator == null)
-                houseGenerator = _houseGenerator;
-            bool changed = _satContext != satContext || _terrainConfig != terrainConfig || _houseGenerator != houseGenerator || _seed != seed;
-            _satContext = satContext;
-            _terrainConfig = terrainConfig;
-            _houseGenerator = houseGenerator;
-            _seed = seed;
-            return changed;
-        }
-
-        /// <summary>
-        /// Replaces the points, e.g. with ones loaded from a cache instead of <see cref="DistributePoints"/>.
-        /// </summary>
-        public void SetPoints(IEnumerable<Vector3> points)
-        {
-            _points.Clear();
-            _points.AddRange(points);
-            _gizmoLines = null;
-        }
-
-        /// <summary>
-        /// Poisson disk sampling (Bridson) over forest segment pixels, points are at least <see cref="_radius"/> apart.
-        /// Forest regions are disconnected, so every grid cell without a point is tried as a new seed.
-        /// </summary>
-        /// <returns>False if the inputs are missing.</returns>
-        public bool DistributePoints()
-        {
-            if (_satContext == null)
-            {
-                Logger.Logger.LogError($"Sat context is null", "ProcGen", this);
-                return false;
-            }
-            if (_terrainConfig == null)
-            {
-                Logger.Logger.LogError($"Terrain config is null", "ProcGen", this);
-                return false;
-            }
-            var segmentation = _satContext.segmentationImage;
-            // Image data is not serialized, it is gone after a domain reload.
-            if (segmentation == null || segmentation.data == null)
-            {
-                Logger.Logger.LogError($"Segmentation image is not loaded", "ProcGen", this);
-                return false;
-            }
-            var heightmap = _satContext.heightmapImage;
-            bool hasHeightmap = heightmap != null && heightmap.data != null && heightmap.shape != null && heightmap.shape.Length >= 2;
-            if (!hasHeightmap)
-                Logger.Logger.LogWarning($"Heightmap is not loaded, points are placed at height 0", "ProcGen", this);
-            // Houses are not serialized, they are gone after a domain reload.
-            if (_houseGenerator != null && _houseGenerator.houses.Count == 0)
-                Logger.Logger.LogWarning($"House generator has no houses, run Find Houses first", "ProcGen", this);
-
-            int imageWidth = segmentation.width;
-            int imageHeight = segmentation.height;
-
-            // Same pixel -> world mapping as TerrainGenerator.CreateMeshForContext.
-            double[] bounds = _satContext.GetWorldSpaceBounds(_terrainConfig.origin);
-            double pixelSizeX = (bounds[2] - bounds[0]) / imageWidth;
-            double pixelSizeY = (bounds[3] - bounds[1]) / imageHeight;
-
-            // Mercator pixels are square, sampling runs in pixel space.
-            // Distances are in metres, the meter scale brings them to Unity units and the pixel size to pixels.
-            float meterScale = _terrainConfig.GetMeterScale();
-            double unityPerPixel = pixelSizeX * _terrainConfig.scale;
-            float radius = (float)(_radius * meterScale / unityPerPixel);
-            float radiusSqr = radius * radius;
-
-            // Background grid, a cell holds at most one point since its diagonal is the radius.
-            float cellSize = radius / Mathf.Sqrt(2);
-            int gridWidth = Mathf.CeilToInt(imageWidth / cellSize);
-            int gridHeight = Mathf.CeilToInt(imageHeight / cellSize);
-            long gridCells = (long)gridWidth * gridHeight;
-            if (gridCells > int.MaxValue)
-            {
-                Logger.Logger.LogError($"Radius {_radius} is too small for a {imageWidth}x{imageHeight} image", "ProcGen", this);
-                return false;
-            }
-            // Index into samples, -1 = empty.
-            int[] grid = new int[gridCells];
-            Array.Fill(grid, -1);
-
-            var samples = new List<Vector2>();
-            var active = new List<int>();
-            var random = new System.Random(_seed);
-
-            bool IsForest(Vector2 p)
-            {
-                if (p.x < 0 || p.y < 0 || p.x >= imageWidth || p.y >= imageHeight)
-                    return false;
-                return segmentation.Get((int)p.x, (int)p.y) == _forestSegID;
-            }
-
-            // Samples are in pixel space, houses in Unity space, same mapping as the final points below.
-            bool IsInBuilding(Vector2 p)
-            {
-                if (_houseGenerator == null)
-                    return false;
-                var world = new Vector2(
-                    (float)((bounds[0] + p.x * pixelSizeX) * _terrainConfig.scale),
-                    (float)((bounds[3] - p.y * pixelSizeY) * _terrainConfig.scale));
-                return _houseGenerator.OverlapsHouses(world);
-            }
-
-            // Margin check probes 2 rings (margin and margin / 2) of 8 directions instead of a full disk,
-            // thin gaps between probes can be missed.
-            float margin = (float)(_margin * meterScale / unityPerPixel);
-            var marginOffsets = new List<Vector2>();
-            if (margin > 0)
-            {
-                for (int ring = 1; ring <= 2; ring++)
-                {
-                    for (int i = 0; i < 8; i++)
-                    {
-                        // Rings are rotated by half a step so their probes don't line up.
-                        float angle = (i + (ring - 1) * 0.5f) * Mathf.PI / 4;
-                        marginOffsets.Add(new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * (margin * ring / 2));
-                    }
-                }
-            }
-
-            bool IsAwayFromBorder(Vector2 p)
-            {
-                foreach (var offset in marginOffsets)
-                {
-                    // Clamped, the image edge is not a segment border.
-                    int x = Math.Clamp((int)(p.x + offset.x), 0, imageWidth - 1);
-                    int y = Math.Clamp((int)(p.y + offset.y), 0, imageHeight - 1);
-                    if (segmentation.Get(x, y) != _forestSegID)
-                        return false;
-                }
-                return true;
-            }
-
-            bool IsValid(Vector2 p) => IsForest(p) && IsFarEnough(p) && IsAwayFromBorder(p) && !IsInBuilding(p);
-
-            bool IsFarEnough(Vector2 p)
-            {
-                int cellX = (int)(p.x / cellSize);
-                int cellY = (int)(p.y / cellSize);
-                // Points within the radius are at most 2 cells away.
-                int minX = Math.Max(cellX - 2, 0);
-                int maxX = Math.Min(cellX + 2, gridWidth - 1);
-                int minY = Math.Max(cellY - 2, 0);
-                int maxY = Math.Min(cellY + 2, gridHeight - 1);
-                for (int y = minY; y <= maxY; y++)
-                {
-                    for (int x = minX; x <= maxX; x++)
-                    {
-                        int sample = grid[y * gridWidth + x];
-                        if (sample >= 0 && (samples[sample] - p).sqrMagnitude < radiusSqr)
-                            return false;
-                    }
-                }
-                return true;
-            }
-
-            void AddSample(Vector2 p)
-            {
-                int index = samples.Count;
-                samples.Add(p);
-                active.Add(index);
-                grid[(int)(p.y / cellSize) * gridWidth + (int)(p.x / cellSize)] = index;
-            }
-
-            // Grows points from the active list until the region around them is filled.
-            void Grow()
-            {
-                while (active.Count > 0)
-                {
-                    int activeIndex = random.Next(active.Count);
-                    Vector2 center = samples[active[activeIndex]];
-                    bool found = false;
-                    for (int attempt = 0; attempt < _maxAttempts; attempt++)
-                    {
-                        // Uniform in the annulus [r, 2r].
-                        float angle = (float)(random.NextDouble() * 2 * Math.PI);
-                        float distance = radius * Mathf.Sqrt(1 + 3 * (float)random.NextDouble());
-                        Vector2 candidate = center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * distance;
-                        if (IsValid(candidate))
-                        {
-                            AddSample(candidate);
-                            found = true;
-                            break;
-                        }
-                    }
-                    if (!found)
-                    {
-                        // Swap remove, order of the active list does not matter.
-                        active[activeIndex] = active[active.Count - 1];
-                        active.RemoveAt(active.Count - 1);
-                    }
-                }
-            }
-
-            // Seed every empty cell, this reaches forest patches not connected to the previous ones.
-            for (int cellY = 0; cellY < gridHeight; cellY++)
-            {
-                for (int cellX = 0; cellX < gridWidth; cellX++)
-                {
-                    if (grid[cellY * gridWidth + cellX] >= 0)
-                        continue;
-                    for (int attempt = 0; attempt < _maxAttempts; attempt++)
-                    {
-                        var candidate = new Vector2(
-                            (cellX + (float)random.NextDouble()) * cellSize,
-                            (cellY + (float)random.NextDouble()) * cellSize);
-                        if (IsValid(candidate))
-                        {
-                            AddSample(candidate);
-                            Grow();
-                            break;
-                        }
-                    }
-                }
-            }
-
-            _points.Clear();
-            foreach (var sample in samples)
-            {
-                float height = hasHeightmap ? meterScale * SampleHeight(heightmap, sample.x / imageWidth, sample.y / imageHeight) : 0;
-                // Image y goes down so unity z goes negative.
-                _points.Add(new Vector3(
-                    (float)((bounds[0] + sample.x * pixelSizeX) * _terrainConfig.scale),
-                    height,
-                    (float)((bounds[3] - sample.y * pixelSizeY) * _terrainConfig.scale)));
-            }
-            
-            _gizmoLines = null;
-
-            Logger.Logger.Log($"Distributed {_points.Count.ToString()} tree points with radius {_radius} m, margin {_margin} m", "ProcGen");
-            return true;
-        }
-
-        /// <summary>
-        /// Builds the instanced trees on <see cref="points"/>, replacing the previous ones. Every tree gets a random
-        /// mesh of <see cref="_treeMeshes"/> and size of <see cref="_sizeRange"/>.
-        /// </summary>
-        public void GenerateTrees()
-        {
-            if (_terrainConfig == null)
-            {
-                Logger.Logger.LogError($"Terrain config is null", "ProcGen", this);
+                Logger.Logger.LogError(_treeMaterial == null
+                    ? "Tree material is null, no trees are drawn"
+                    : $"Tree material {_treeMaterial.name} has GPU instancing disabled, enable it to draw the trees", "ProcGen", this);
                 return;
             }
-            MigrateTreePrefab();
-            if (_treeMaterial == null)
-            {
-                Logger.Logger.LogError($"Tree material is null", "ProcGen", this);
-                return;
-            }
-            // Instanced draws fail on it.
-            if (!_treeMaterial.enableInstancing)
-            {
-                Logger.Logger.LogError($"Tree material {_treeMaterial.name} has GPU instancing disabled, enable it to draw the trees", "ProcGen", _treeMaterial);
-                return;
-            }
-            // The random pick chooses an index into these.
             var meshes = _treeMeshes.FindAll(m => m != null);
             if (meshes.Count == 0)
             {
-                Logger.Logger.LogError($"No tree meshes", "ProcGen", this);
+                Logger.Logger.LogError($"No tree meshes, no trees are drawn", "ProcGen", this);
                 return;
             }
             // Distance from the mesh origin to its furthest bounds corner, unscaled.
             var radii = meshes.ConvertAll(m => m.bounds.center.magnitude + m.bounds.extents.magnitude);
 
-            DestroyTrees();
-
-            // Same as the buildings, the size is in metres and the meter scale brings it to Unity units.
-            float meterScale = this.meterScale;
-            float cellSize = _cellSize * meterScale;
-            // Own generator, UnityEngine.Random is reseeded by every building drawer rebuild.
-            // Not shared with DistributePoints, the points may come from a cache instead.
-            var random = new System.Random(_seed);
-
-            // Cell -> mesh index -> matrices, in generator space.
-            var cells = new Dictionary<Vector2Int, (Bounds bounds, Dictionary<int, List<Matrix4x4>> matrices)>();
-            foreach (var point in _points)
+            float meterScale = tile.space.meterScale;
+            var trees = new TileTrees { count = baked.trees.Length };
+            var matrices = new List<Matrix4x4>[meshes.Count];
+            for (int c = 0; c + 1 < baked.cellStart.Length; c++)
             {
-                float size = Mathf.Lerp(_sizeRange.x, _sizeRange.y, (float)random.NextDouble()) * meterScale;
-                int mesh = random.Next(meshes.Count);
-
-                var key = new Vector2Int(Mathf.FloorToInt(point.x / cellSize), Mathf.FloorToInt(point.z / cellSize));
-                // Sphere around the origin, covers the mesh in any rotation.
-                var treeBounds = new Bounds(point, Vector3.one * (2 * radii[mesh] * size));
-                if (!cells.TryGetValue(key, out var cell))
-                    cell = (treeBounds, new Dictionary<int, List<Matrix4x4>>());
-                else
-                    cell.bounds.Encapsulate(treeBounds);
-
-                if (!cell.matrices.TryGetValue(mesh, out var matrices))
+                int start = baked.cellStart[c], end = baked.cellStart[c + 1];
+                if (start == end)
+                    continue;
+                var cell = new TreeCell();
+                bool first = true;
+                for (int i = start; i < end; i++)
                 {
-                    matrices = new List<Matrix4x4>();
-                    cell.matrices[mesh] = matrices;
+                    BakedTree tree = baked.trees[i];
+                    Vector3 position = tile.space.ToUnity(baked.U(tree), baked.V(tree), baked.Height(tree));
+                    float size = Mathf.Lerp(_sizeRange.x, _sizeRange.y, tree.scale / 255f) * meterScale;
+                    int mesh = tree.variant * meshes.Count / 256;
+                    // Sphere around the origin, covers the mesh in any rotation.
+                    var treeBounds = new Bounds(position, Vector3.one * (2 * radii[mesh] * size));
+                    if (first)
+                        cell.localBounds = treeBounds;
+                    else
+                        cell.localBounds.Encapsulate(treeBounds);
+                    first = false;
+                    (matrices[mesh] ??= new List<Matrix4x4>()).Add(Matrix4x4.TRS(position, Quaternion.identity, Vector3.one * size));
                 }
-                matrices.Add(Matrix4x4.TRS(point, Quaternion.identity, Vector3.one * size));
-                cells[key] = cell;
-            }
-
-            foreach (var cell in cells.Values)
-            {
-                var treeCell = new TreeCell { localBounds = cell.bounds };
-                foreach (var pair in cell.matrices)
+                for (int mesh = 0; mesh < meshes.Count; mesh++)
                 {
-                    var local = pair.Value.ToArray();
-                    treeCell.batches.Add(new TreeBatch { mesh = meshes[pair.Key], local = local, world = new Matrix4x4[local.Length] });
+                    if (matrices[mesh] == null || matrices[mesh].Count == 0)
+                        continue;
+                    var local = matrices[mesh].ToArray();
+                    cell.batches.Add(new TreeBatch { mesh = meshes[mesh], local = local, world = new Matrix4x4[local.Length] });
+                    matrices[mesh].Clear();
                 }
-                _cells.Add(treeCell);
+                UpdateWorldMatrices(cell, transform.localToWorldMatrix);
+                trees.cells.Add(cell);
             }
-            UpdateWorldMatrices();
-            _treeCount = _points.Count;
-            _treesGenerated = true;
-#if UNITY_EDITOR
-            if (!Application.isPlaying)
-                EditorUtility.SetDirty(this);
-#endif
-            Logger.Logger.Log($"Generated {_treeCount.ToString()} trees from {meshes.Count.ToString()} meshes in {_cells.Count.ToString()} cells", "ProcGen", this);
+            _tiles[tile.key] = trees;
+            if (_cellsLocalToWorld != transform.localToWorldMatrix)
+                UpdateWorldMatrices();
+            _gizmoLines = null;
         }
 
-        public void DestroyTrees()
+        public void RemoveTile(TileBounds key)
         {
-            bool hadTrees = _treesGenerated || _cells.Count > 0;
-            _cells.Clear();
-            _treeCount = 0;
-            _treesGenerated = false;
-#if UNITY_EDITOR
-            if (hadTrees && !Application.isPlaying)
-                EditorUtility.SetDirty(this);
-#endif
+            if (_tiles.Remove(key))
+                _gizmoLines = null;
+        }
+
+        public void RemoveAllTiles()
+        {
+            _tiles.Clear();
+            _gizmoLines = null;
         }
 
         private void UpdateWorldMatrices()
         {
             Matrix4x4 localToWorld = transform.localToWorldMatrix;
-            foreach (var cell in _cells)
+            foreach (var tile in _tiles.Values)
             {
-                cell.worldBounds = TransformBounds(localToWorld, cell.localBounds);
-                foreach (var batch in cell.batches)
-                {
-                    for (int i = 0; i < batch.local.Length; i++)
-                        batch.world[i] = localToWorld * batch.local[i];
-                }
+                foreach (var cell in tile.cells)
+                    UpdateWorldMatrices(cell, localToWorld);
             }
             _cellsLocalToWorld = localToWorld;
         }
 
-        private static Bounds TransformBounds(Matrix4x4 matrix, Bounds bounds)
+        private static void UpdateWorldMatrices(TreeCell cell, Matrix4x4 localToWorld)
+        {
+            cell.worldBounds = TransformBounds(localToWorld, cell.localBounds);
+            foreach (var batch in cell.batches)
+            {
+                for (int i = 0; i < batch.local.Length; i++)
+                    batch.world[i] = localToWorld * batch.local[i];
+            }
+        }
+
+        internal static Bounds TransformBounds(Matrix4x4 matrix, Bounds bounds)
         {
             Vector3 center = matrix.MultiplyPoint3x4(bounds.center);
             // Extents of the rotated box along the world axes.
@@ -558,8 +219,8 @@ namespace ProceduralGeneration
         /// </summary>
         private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
-            // The material may have been removed or lost its instancing since the trees were generated.
-            if (_cells.Count == 0 || camera.cameraType == CameraType.Preview || _treeMaterial == null || !_treeMaterial.enableInstancing)
+            // The material may have been removed or lost its instancing since the trees were built.
+            if (_tiles.Count == 0 || camera.cameraType == CameraType.Preview || _treeMaterial == null || !_treeMaterial.enableInstancing)
                 return;
             if (transform.localToWorldMatrix != _cellsLocalToWorld)
                 UpdateWorldMatrices();
@@ -580,21 +241,27 @@ namespace ProceduralGeneration
                 matProps = ThermalProperties(),
             };
 
-            foreach (var cell in _cells)
+            foreach (var tile in _tiles.Values)
             {
-                if (cell.worldBounds.SqrDistance(cameraPosition) > maxDistanceSqr)
-                    continue;
-                if (!GeometryUtility.TestPlanesAABB(FrustumPlanes, cell.worldBounds))
-                    continue;
-                renderParams.worldBounds = cell.worldBounds;
-                foreach (var batch in cell.batches)
+                foreach (var cell in tile.cells)
                 {
-                    for (int submesh = 0; submesh < batch.mesh.subMeshCount; submesh++)
+                    if (cell.worldBounds.SqrDistance(cameraPosition) > maxDistanceSqr)
+                        continue;
+                    if (!GeometryUtility.TestPlanesAABB(FrustumPlanes, cell.worldBounds))
+                        continue;
+                    renderParams.worldBounds = cell.worldBounds;
+                    foreach (var batch in cell.batches)
                     {
-                        for (int start = 0; start < batch.world.Length; start += MaxInstancesPerDraw)
+                        // Deleted since the tile was built.
+                        if (batch.mesh == null)
+                            continue;
+                        for (int submesh = 0; submesh < batch.mesh.subMeshCount; submesh++)
                         {
-                            Graphics.RenderMeshInstanced(renderParams, batch.mesh, submesh, batch.world,
-                                Mathf.Min(MaxInstancesPerDraw, batch.world.Length - start), start);
+                            for (int start = 0; start < batch.world.Length; start += MaxInstancesPerDraw)
+                            {
+                                Graphics.RenderMeshInstanced(renderParams, batch.mesh, submesh, batch.world,
+                                    Mathf.Min(MaxInstancesPerDraw, batch.world.Length - start), start);
+                            }
                         }
                     }
                 }
@@ -603,7 +270,7 @@ namespace ProceduralGeneration
 
         /// <summary>
         /// The thermal pass reads the per draw property block. Refilled every frame so edits to the thermal material
-        /// show up without regenerating, null without one.
+        /// show up without rebuilding, null without one.
         /// </summary>
         private MaterialPropertyBlock ThermalProperties()
         {
@@ -611,52 +278,47 @@ namespace ProceduralGeneration
                 return null;
             if (_properties == null)
                 _properties = new MaterialPropertyBlock();
-            _thermalMaterial.ApplyTo(_properties);
+            _thermalMaterial.WriteTo(_properties);
             return _properties;
-        }
-
-        // Bilinear sample, u and v are in [0, 1] of the image (v goes down).
-        internal static float SampleHeight(ImageProcessing.NpyArray heightmap, float u, float v)
-        {
-            // Heightmap is (rows, cols), pixel centers at .5.
-            int height = heightmap.shape[0];
-            int width = heightmap.shape[1];
-            float x = Mathf.Clamp(u * width - 0.5f, 0, width - 1);
-            float y = Mathf.Clamp(v * height - 0.5f, 0, height - 1);
-            int x0 = (int)x;
-            int y0 = (int)y;
-            int x1 = Math.Min(x0 + 1, width - 1);
-            int y1 = Math.Min(y0 + 1, height - 1);
-
-            float Height(int hx, int hy)
-            {
-                float h = heightmap.data[hy * width + hx];
-                return float.IsNaN(h) || float.IsInfinity(h) ? 0 : h;
-            }
-
-            float top = Mathf.Lerp(Height(x0, y0), Height(x1, y0), x - x0);
-            float bottom = Mathf.Lerp(Height(x0, y1), Height(x1, y1), x - x0);
-            return Mathf.Lerp(top, bottom, y - y0);
         }
 
         private void OnDrawGizmosSelected()
         {
-            if (_points.Count == 0)
+            if (_tiles.Count == 0)
                 return;
 
-            // One vertical line per point, a line list stays fast for large point counts.
-            if (_gizmoLines == null || _gizmoLines.Length != _points.Count * 2)
+            // One vertical line per tree, a line list stays fast for large tree counts.
+            if (_gizmoLines == null)
             {
-                float lineLength = _terrainConfig != null ? _radius * _terrainConfig.GetMeterScale() : _radius;
-                _gizmoLines = new Vector3[_points.Count * 2];
-                for (int i = 0; i < _points.Count; i++)
+                Vector3 up = Vector3.up * (_gizmoHeight * meterScale);
+                _gizmoLines = new Vector3[treeCount * 2];
+                int line = 0;
+                foreach (var tile in _tiles.Values)
                 {
-                    _gizmoLines[2 * i] = _points[i];
-                    _gizmoLines[2 * i + 1] = _points[i] + Vector3.up * lineLength;
+                    foreach (var cell in tile.cells)
+                    {
+                        foreach (var batch in cell.batches)
+                        {
+                            foreach (var matrix in batch.local)
+                            {
+                                Vector3 position = matrix.GetColumn(3);
+                                _gizmoLines[line++] = position;
+                                _gizmoLines[line++] = position + up;
+                            }
+                        }
+                    }
                 }
             }
             Gizmos.color = _gizmoColor;
+            Gizmos.matrix = transform.localToWorldMatrix;
             Gizmos.DrawLineList(_gizmoLines);
+            Gizmos.matrix = Matrix4x4.identity;
+        }
+
+        private void OnValidate()
+        {
+            // Rebuild the gizmo lines with the new height.
+            _gizmoLines = null;
         }
     }
 }

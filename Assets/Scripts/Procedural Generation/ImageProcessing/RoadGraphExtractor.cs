@@ -2,10 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Unity.GraphToolkit.Editor;
 using Unity.Profiling;
 using UnityEngine;
-using ProceduralGeneration.SatContext;
 
 namespace ProceduralGeneration.ImageProcessing
 {
@@ -49,29 +47,15 @@ namespace ProceduralGeneration.ImageProcessing
     public static class RoadGraphExtractor
     {
         /// <summary>
-        /// Full pipeline: load a PNG, mask by road color, skeletonize,
-        /// extract a vector graph, clean it up, and serialize it.
+        /// Extracts the road graph of a segmentation: node and point positions, and edge lengths, are in segmentation
+        /// pixels (x right, y down). Needs no sat context or terrain config, the tile bake runs it.
         /// </summary>
-        /// <param name="filePath">Absolute path to the segmented PNG.</param>
-        /// <param name="roadColor">The color used for roads in the segmentation map.</param>
-        /// <param name="colorTolerance">0-1 Euclidean RGB distance tolerance for matching roadColor.</param>
-        /// <param name="simplifyEpsilon">Douglas-Peucker epsilon in metres. Higher = fewer points per edge.</param>
-        /// <param name="pixelToWorldScale">Optional uniform scale applied to all output positions.</param>
-        /// <param name="pixelsPerMeter">Source pixels per ground metre, converts every metre distance below to this tile's pixels.</param>
-        /// <param name="minSpurLength">Dangling dead-end edges shorter than this (metres) are pruned as skeletonization noise. 0 disables.</param>
-        /// <param name="junctionMergeRadius">Junction nodes closer than this (metres) are merged into one, collapsing dense intersection clusters. 0 disables.</param>
-        /// <param name="smoothingIterations">Number of Chaikin corner-cutting passes applied to each simplified edge. 0 disables smoothing.</param>
-        /// <param name="smoothingStrength">Chaikin cut ratio per iteration, in (0, 0.5). Higher = more rounded corners.</param>
-        /// <param name="reconnectMinScore">Minimum 0-1 match score required to bridge two dangling segment ends across a gap. 0 disables reconnection.</param>
-        /// <param name="reconnectMaxDistanceFac">Gaps are judged against the length of the roads they join times this factor, unitless.</param>
-        /// <param name="minSubgraphSize">Disconnected road networks with a total length below this (metres) are pruned.</param>
-        public static RoadGraph ExtractFromTile(
-            SatContext.SatContext context,
+        /// <returns>Null if extraction failed, it logs why.</returns>
+        public static RoadGraph ExtractPixelGraph(
+            TifImage segImg,
             int roadID,
+            float pixelsPerMeter,
             float simplifyEpsilon = 1.5f,
-            float pixelToWorldScale = 1f,
-            DoubleVector2 mercatorOffset = default,
-            float pixelsPerMeter = 1f,
             float minSpurLength = 0f,
             float junctionMergeRadius = 0f,
             int smoothingIterations = 0,
@@ -80,8 +64,6 @@ namespace ProceduralGeneration.ImageProcessing
             float reconnectMaxDistanceFac = 16f,
             float minSubgraphSize = 5f)
         {
-            var segImg = context.segmentationImage;
-
             // The graph is built and cleaned in pixel space, tiles of different zoom have
             // different pixel sizes, so the metre distances are converted per tile.
             simplifyEpsilon *= pixelsPerMeter;
@@ -132,20 +114,6 @@ namespace ProceduralGeneration.ImageProcessing
                 RoadGraph graph;
                 using (new ProfilerMarker("Serialize graph").Auto())
                     graph = ToSerializedGraph(live);
-
-                // Pixel -> world: scale first, then offset.
-                // mercatorOffset is the world position of the image's top-left corner (pixel 0,0),
-                // pixel Y points south, world Y points north, so Y is flipped.
-                Vector2 offset = mercatorOffset.ToVector2();
-                Vector2 pixelToWorld = new Vector2(pixelToWorldScale, -pixelToWorldScale);
-
-                foreach (var n in graph.Nodes)
-                    n.Position = offset + Vector2.Scale(n.Position, pixelToWorld);
-                foreach (var e in graph.Edges)
-                    for (int i = 0; i < e.Points.Count; i++)
-                        e.Points[i] = offset + Vector2.Scale(e.Points[i], pixelToWorld);
-
-                Logger.Logger.Log($"Applied scale {pixelToWorldScale}, offset {mercatorOffset}", "RoadGen");
 
                 return graph;
             }
