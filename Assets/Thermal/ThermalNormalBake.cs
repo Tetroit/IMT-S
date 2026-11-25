@@ -5,9 +5,9 @@ using UnityEngine.Experimental.Rendering;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// The thermal camera's copy of a normal map (D-010, maps at a distance). Its texels are the unit normals
-    /// Thermal/Base took from the map until 2026-10-06 - URP's UnpackNormalScale (z rebuilt from x and y, the
-    /// strength applied), normalised - but each mip level is the plain average of the level above, NOT renormalised.
+    /// The thermal camera's copy of a normal map. Its texels are the map's unit normals as URP's UnpackNormalScale
+    /// gives them (z rebuilt from x and y, the strength applied), normalised - but each mip level is the plain average
+    /// of the level above, NOT renormalised.
     /// A coarse texel therefore holds the mean of the normals it covers, shorter than 1 where they disagree. The sun on
     /// that mean normal is the mean sun on the normals, so a relief's radiance holds as coarser mips take over. Unity's
     /// normal maps keep only x and y and rebuild a unit z from them, so the length is gone from them; hence a copy.

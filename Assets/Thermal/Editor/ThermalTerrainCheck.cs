@@ -9,7 +9,7 @@ using UnityEngine.Rendering.Universal;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// Thermal → Terrain Check (2026-11-02): Thermal/Terrain draws what Thermal/Base draws.
+    /// Thermal → Terrain Check: Thermal/Terrain draws what Thermal/Base draws.
     /// <list type="bullet">
     /// <item>The thermal renderer (Thermal_Renerer) has the Thermal Terrain Feature, and its RenderObjects pass draws the
     /// check's layer.</item>
@@ -136,6 +136,9 @@ namespace IMT.Thermal
                     block.SetFloat("_ThermalWindB", b);
                     block.SetFloat("_ThermalBackside", ThermalSurfaceGroups.Back(group));
                     block.SetFloat("_ThermalHistoryRow", ThermalSurfaceGroups.HistoryRow(group));
+                    (float day, float night) = ThermalSurfaceGroups.Vapour(group);
+                    block.SetFloat("_ThermalVapourDay", day);
+                    block.SetFloat("_ThermalVapourNight", night);
                     block.SetTexture("_ThermalPropertyMap", map);
                     block.SetFloat("_ThermalPropertyMapOn", 1);
                     block.SetFloat("_ThermalNormalStrength", 0);

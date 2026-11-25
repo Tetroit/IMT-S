@@ -10,7 +10,7 @@ using UnityEngine.Rendering.Universal;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// Next, item 10: frames of a static scene that alternate between exact states. Sits beside a ThermalCapture
+    /// Traces frames of a static scene that alternate between exact states. Sits beside a ThermalCapture
     /// and, in Play mode, watches every frame without changing anything. It hashes the radiance target and snapshots
     /// what the CPU hands the shader: the _Thermal globals to the bit, the LUT's and sky tables' update counts, each
     /// directional light's rotation and shadow settings, the camera's matrices. It also records which cameras
@@ -35,8 +35,8 @@ namespace IMT.Thermal
         static readonly string[] k_Textures =
             { "_ThermalSubBandLut", "_ThermalSkyView", "_ThermalSkyDiffuse", "_ThermalAtmosphereTau", "_ThermalAtmospherePath" };
         static readonly string[] k_VectorArrays = { "_ThermalHistorySun", "_ThermalHistoryAir", "_ThermalHistoryWeights" };
-        // URP's main-light shadow globals and the global keywords, as the last camera to render left them (added
-        // 2026-10-27). A camera with other shadow settings rendering between two thermal frames toggles these.
+        // URP's main-light shadow globals and the global keywords, as the last camera to render left them. A camera
+        // with other shadow settings rendering between two thermal frames toggles these.
         static readonly string[] k_ShadowVectors = { "_MainLightShadowParams", "_MainLightShadowmapSize", "_ShadowBias" };
 
         ThermalCapture m_Capture;
@@ -51,7 +51,7 @@ namespace IMT.Thermal
         readonly Dictionary<string, int> m_Pairs = new Dictionary<string, int>();
         readonly StringBuilder m_Sequence = new StringBuilder(), m_CameraSequence = new StringBuilder();
         // Never kept: with Enter Play Mode's domain and scene reloads off, a field Unity carries over (an array survives
-        // a script reload) reached a run stale (2026-10-27), and OnEnable starts every run from nothing.
+        // a script reload) can reach a run stale, and OnEnable starts every run from nothing.
         [NonSerialized] uint[] m_Bits;
         [NonSerialized] float[] m_First;            // state A, to say where the others differ from it
         int m_WindowStart = -1, m_LastRendered = -1, m_Pending, m_FirstFrame;

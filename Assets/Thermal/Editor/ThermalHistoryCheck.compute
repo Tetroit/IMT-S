@@ -1,4 +1,4 @@
-// Thermal > History Check's kernels (item 5 step 2, stored heat): ThermalPhysics.hlsl's MakeHistoryBalance and
+// Thermal > History Check's kernels (stored heat): ThermalPhysics.hlsl's MakeHistoryBalance and
 // SurfaceTemperature, run on the GPU on cases with known answers. The cases and the answers are in
 // ThermalHistoryCheck.cs, which checks the weights themselves (C#) on the CPU.
 //

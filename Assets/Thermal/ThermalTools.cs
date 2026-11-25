@@ -100,7 +100,7 @@ namespace IMT.Thermal
                 Debug.LogError(string.Format("[Solar] {0} of {1} checks FAILED", failed, cases.Length + 1));
         }
 
-        // Reference values from pvlib 0.16.1, generated 2026-09-28: clearsky.ineichen, atmosphere
+        // Reference values from pvlib 0.16.1: clearsky.ineichen, atmosphere
         // get_relative_airmass ('kastenyoung1989'), alt2pres, get_absolute_airmass, and
         // irradiance.get_extra_radiation ('spencer', solar constant 1366.1).
         [MenuItem("Thermal/Clear Sky Check")]
@@ -168,8 +168,8 @@ namespace IMT.Thermal
                 Debug.LogError($"[ClearSky] {failed} of {checks} checks FAILED");
         }
 
-        // Reference values from IMTNS/air_check_ref.py, generated 2026-09-28. Sunrise and sunset: NOAA's
-        // formula on solar_ref's line-for-line port of Solar, declination and equation of time at 12:00 UTC;
+        // Reference values from air_check_ref.py. Sunrise and sunset: NOAA's formula on solar_ref's line-for-line port
+        // of Solar, declination and equation of time at 12:00 UTC;
         // pvlib's SPA agrees within 37 s at the equinox, where the declination moves fastest, and 7 s
         // elsewhere. Air: Parton-Logan with the rescaled night, 285-295 K, a 2.19, b 2.58, c 0.22, the cycle
         // running from one day's minimum to the next. Humidity: Tetens.
@@ -186,7 +186,7 @@ namespace IMT.Thermal
                 else { failed++; Debug.LogError("[Air] " + line); }
             }
 
-            // A function not written yet skips its section instead of ending the check.
+            // A function that throws NotImplementedException skips its section instead of ending the check.
             void Section(string function, Action run)
             {
                 try { run(); }
@@ -323,7 +323,7 @@ namespace IMT.Thermal
                 }
 
                 // The same values sweeping backwards: nothing carried from one call to the next, because
-                // D-008's history evaluates past instants in any order.
+                // The stored-heat history evaluates past instants in any order.
                 {
                     var start = new DateTime(2026, 6, 20, 0, 0, 0, DateTimeKind.Utc);
                     var forward = new double[minutes + 1];
@@ -363,7 +363,7 @@ namespace IMT.Thermal
         }
 
 
-        // Every ThermalSiteProfile in the project (D-016): imported whole, and blended without a step. On the
+        // Every ThermalSiteProfile in the project: imported whole, and blended without a step. On the
         // 15th at 00:00 UTC it gives its months exactly; hour by hour across 2027-2028, a leap year included,
         // nothing jumps - the year boundary and every month boundary among them.
         [MenuItem("Thermal/Site Profile Check")]
@@ -412,7 +412,7 @@ namespace IMT.Thermal
                     stepTl = Math.Max(stepTl, Math.Abs(s.linkeTurbidity - prev.linkeTurbidity));
                     prev = s;
                 }
-                // Item 6: the wind, if the profile has one - exact on the 15th at every whole hour, and minute by minute
+                // The wind, if the profile has one - exact on the 15th at every whole hour, and minute by minute
                 // over the same two years never faster than its own table allows.
                 bool windOk = true;
                 string wind = "no wind (the environment's setting drives it)";
@@ -440,9 +440,9 @@ namespace IMT.Thermal
                 Debug.LogError($"[Site] {failed} of {guids.Length} profiles FAILED");
         }
 
-        // BEGIN WindContinuity - also compiled, verbatim, by IMTNS/wind_profile_harness against broken blends.
+        // BEGIN WindContinuity - also compiled, verbatim, by wind_profile_harness against broken blends.
         /// <summary>
-        /// A profile's wind (item 6): on the 15th at each whole hour, the largest difference from the month's own
+        /// A profile's wind: on the 15th at each whole hour, the largest difference from the month's own
         /// value there moved toward the next month's by the time since 00:00 (months blend from the 15th at 00:00,
         /// as the air does); and, minute by minute over 2027-2028, the largest change, against the most its blending
         /// can give - the table's steepest hour-to-hour change spread over an hour, plus its steepest month-to-month
@@ -495,7 +495,7 @@ namespace IMT.Thermal
         }
         // END WindContinuity
 
-        // D-010's MVP maps against values known to the texel. A property map of four columns - absorptivity
+        // The per-texel maps against values known to the texel. A property map of four columns - absorptivity
         // 230/255 or 77/255 by emissivity 250/255 or 26/255, exact in 8 bits - and a normal map of three rows,
         // bottom to top: tilted 20 degrees along the bitangent one way, flat, and 20 degrees the other.
         // Then a ThermalMaterial wearing both and a 2 x 2 m quad wearing that, facing south (a quad faces its
@@ -582,7 +582,7 @@ namespace IMT.Thermal
         }
 
         // The house tool's path - Graphics.DrawMeshInstanced with the thermal material in a property block -
-        // against the renderer path D-010 verified. A map test panel, plus ThermalInstancingTest drawing four
+        // against the renderer path. A map test panel, plus ThermalInstancingTest drawing four
         // instanced panels in a row with it: two copies of the map material beside it, which must reproduce its
         // twelve cells, and two of a uniform material (absorptivity and emissivity 0.5) at the ends, the eastern
         // one turned 30 degrees.
@@ -618,7 +618,7 @@ namespace IMT.Thermal
                       "New Material.mat (the thermal override) - expected to fail - then once with it ticked.");
         }
 
-        // Maps at a distance (Next, item 4): does a surface's mean radiance hold as coarser mips take over? Two 64 x 64
+        // Maps at a distance: does a surface's mean radiance hold as coarser mips take over? Two 64 x 64
         // maps in rows 8 texels tall, which from mip level 4 on average into one value: a normal map tilting the rows
         // 20 degrees down and up in turn (G 84 and 172, mean 128, the flat encoding) and a property map alternating
         // bare zinc (140, 51) with light paint (64, 235), mean (102, 143). Three materials wearing them, and a
@@ -777,7 +777,108 @@ namespace IMT.Thermal
                 Debug.LogWarning("[Distance] " + warning);
         }
 
-        // Next, item 10: a static scene whose frames alternate between exact states. Puts a ThermalFlickerProbe on
+        /// <summary>The latent heat test's panels: name, surface group, solar absorptivity, emissivity.</summary>
+        public static readonly (string name, ThermalSurfaceGroup group, float alpha, float eps)[] LatentPanels =
+        {
+            ("Grass", ThermalSurfaceGroup.Grass, 0.75f, 0.97f),
+            ("Crops", ThermalSurfaceGroup.Crops, 0.78f, 0.98f),
+            ("BareSoil", ThermalSurfaceGroup.BareSoil, 0.85f, 0.95f),
+            ("Tree", ThermalSurfaceGroup.Tree, 0.85f, 0.98f),
+            ("Forest", ThermalSurfaceGroup.Forest, 0.88f, 0.98f),
+            ("Paving", ThermalSurfaceGroup.Paving, 0.90f, 0.95f),
+        };
+
+        /// <summary>The latent heat test's layout: panel size and gap (m), and its distance north of the
+        /// camera.</summary>
+        public const float LatentPanelSize = 1.5f, LatentPanelGap = 0.5f, LatentDistance = 17f;
+
+        // One uniform panel per surface group that holds water, and paving as the control, side by side and facing the
+        // thermal camera: the panels' groups differ only in their wind and vapour numbers and their typical
+        // absorptivity and emissivity, so Captures/latent_test.py can predict every pixel and say what latent heat
+        // moved. Before the latent heat is written they test the test: they must match the prediction without it.
+        [MenuItem("Thermal/Create Latent Test")]
+        public static void CreateLatentTest()
+        {
+            const string folder = "Assets/Thermal/MapTest";
+            if (!AssetDatabase.IsValidFolder(folder))
+                AssetDatabase.CreateFolder("Assets/Thermal", "MapTest");
+
+            var capture = UnityEngine.Object.FindAnyObjectByType<ThermalCapture>();
+            Camera camera = capture != null ? capture.GetComponent<Camera>() : null;
+            var warnings = new List<string>();
+            Vector3 centre;
+            if (camera != null)
+                centre = camera.transform.position + Vector3.forward * LatentDistance;
+            else
+            {
+                SceneView view = SceneView.lastActiveSceneView;
+                centre = view != null ? view.pivot : Vector3.zero;
+                warnings.Add("no Thermal Capture in the scene, so the test is at the Scene view's pivot: put the " +
+                             "thermal camera 17 m south of it, at its height");
+            }
+
+            var root = new GameObject("Thermal Latent Test");
+            root.transform.position = centre;
+            float pitch = LatentPanelSize + LatentPanelGap;
+            for (int i = 0; i < LatentPanels.Length; i++)
+            {
+                var (name, group, alpha, eps) = LatentPanels[i];
+                string path = folder + "/LatentTest_" + name + ".asset";
+                var material = AssetDatabase.LoadAssetAtPath<ThermalMaterial>(path);
+                if (material == null)
+                {
+                    material = ScriptableObject.CreateInstance<ThermalMaterial>();
+                    AssetDatabase.CreateAsset(material, path);
+                }
+                material.m_SolarAbsorptivity = alpha;
+                material.m_Emissivity = eps;
+                material.m_SurfaceGroup = group;
+                material.m_PropertyMap = null;
+                material.m_NormalMap = null;
+                material.m_Tiling = Vector2.one;
+                material.m_Offset = Vector2.zero;
+                EditorUtility.SetDirty(material);
+
+                // A Unity quad faces -z: towards the camera south of it, so every panel faces south.
+                var panel = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                panel.name = "Latent " + name;
+                UnityEngine.Object.DestroyImmediate(panel.GetComponent<Collider>());
+                panel.transform.SetParent(root.transform, false);
+                panel.transform.localPosition = new Vector3((i - (LatentPanels.Length - 1) * 0.5f) * pitch, 0, 0);
+                panel.transform.localScale = new Vector3(LatentPanelSize, LatentPanelSize, 1f);
+                var renderer = panel.GetComponent<MeshRenderer>();
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                panel.AddComponent<ThermalObject>().material = material;
+            }
+            AssetDatabase.SaveAssets();
+            Undo.RegisterCreatedObjectUndo(root, "Create Latent Test");
+            Selection.activeGameObject = root;
+
+            if (camera != null && Quaternion.Angle(camera.transform.rotation, Quaternion.identity) > 0.01f)
+                warnings.Add("the thermal camera is turned: set its rotation to 0, 0, 0 so it sees the test head-on");
+            foreach (var other in UnityEngine.Object.FindObjectsByType<ThermalDistanceTest>())
+                if (other.isActiveAndEnabled)
+                    warnings.Add("the distance test is in the way: disable it for the capture");
+            var environment = UnityEngine.Object.FindAnyObjectByType<ThermalEnvironment>();
+            if (environment != null)
+            {
+                var settings = new SerializedObject(environment);
+                if (settings.FindProperty("m_SiteProfile").objectReferenceValue != null)
+                    warnings.Add("clear Site Profile on ThermalEnvironment");
+                if (settings.FindProperty("m_StartUtc").stringValue != "2026-06-21T11:42:00Z")
+                    warnings.Add("set Start Utc to 2026-06-21T11:42:00Z");
+                if (settings.FindProperty("m_UseWallClock").boolValue || !settings.FindProperty("m_Paused").boolValue)
+                    warnings.Add("pause the clock (Paused on, Use Wall Clock off)");
+            }
+
+            Debug.Log("[Latent] six 1.5 m panels side by side, 17 m north of the thermal camera and facing it: " +
+                      "grass, crops, moist bare soil, a tree's and a forest's crown, and paving as the control. " +
+                      "Capture one frame at 2560 x 2048 in Play mode and run Captures/latent_test.py on it.");
+            foreach (string warning in warnings)
+                Debug.LogWarning("[Latent] " + warning);
+        }
+
+        // For a static scene whose frames alternate between exact states: puts a ThermalFlickerProbe on
         // the thermal camera and says how to run it: untouched first, then a toggle at a time, so the log shows which
         // change, if any, stops the alternation.
         [MenuItem("Thermal/Add Flicker Probe")]
@@ -796,6 +897,23 @@ namespace IMT.Thermal
                       "leave it about 10 s untouched. Then, still playing: the sun light's Shadow Type to No Shadows for " +
                       "about 10 s, back to Soft Shadows; then hide the Scene view for about 10 s (another tab in front " +
                       "of it, or maximise the Game view). Stop, and paste every [Flicker] line.");
+        }
+
+        [MenuItem("Thermal/Add Frame Recorder")]
+        public static void AddFrameRecorder()
+        {
+            var capture = UnityEngine.Object.FindAnyObjectByType<ThermalCapture>();
+            if (capture == null)
+            {
+                Debug.LogError("[Timing] no Thermal Capture in the scene");
+                return;
+            }
+            if (capture.GetComponent<ThermalFrameRecorder>() == null)
+                Undo.AddComponent<ThermalFrameRecorder>(capture.gameObject);
+            Selection.activeGameObject = capture.gameObject;
+            Debug.Log("[Timing] recorder on " + capture.name + ". Turn Write Frames and Log Centre Pixel off on the " +
+                      "Thermal Capture, press Play, and stop after the run (or set Frames on the recorder). The run's " +
+                      "files go to Captures/timing; paste the [Timing] lines.");
         }
 
         static void WritePng(string path, Color32[] pixels, int size)

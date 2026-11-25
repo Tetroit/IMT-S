@@ -13,7 +13,7 @@ namespace IMT.Thermal
 
         /// <summary>
         /// The scaled complementary error function, erfcx(x) = exp(x²)·erfc(x), for x ≥ 0: 1 at 0, falling as
-        /// 1/(x√π) for large x. Item 5's stored heat steps by R(t) = 1 − erfcx(β√t) (Thermal → History Check).
+        /// 1/(x√π) for large x. Stored heat steps by R(t) = 1 − erfcx(β√t) (Thermal → History Check).
         /// Computed as itself, not as exp(x²) times erfc(x), which overflow and underflow long before x = 30.
         /// Below 2 from erf's Taylor series, from 2 up by Laplace's continued fraction (modified Lentz). Within 2e-13
         /// relative of SciPy from 0 to 1e4, at most 74 terms (at 2).

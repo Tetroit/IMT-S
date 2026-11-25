@@ -7,11 +7,11 @@ using UnityEngine;
 namespace IMT.Thermal
 {
     /// <summary>
-    /// Imports IMTNS/site_profile.py's output - a .siteprofile file, JSON - as a <see cref="ThermalSiteProfile"/>.
+    /// Imports site_profile.py's output - a .siteprofile file, JSON - as a <see cref="ThermalSiteProfile"/>.
     /// Drop the file under Assets and it appears as a profile to pick on ThermalEnvironment. Profiles for
     /// sites that must stay private go in Assets/Thermal/Profiles/Internal, which git ignores.
     /// </summary>
-    [ScriptedImporter(2, "siteprofile")]   // 2: the wind (item 6) - every profile reimports
+    [ScriptedImporter(2, "siteprofile")]   // 2: the wind - every profile reimports
     public class ThermalSiteProfileImporter : ScriptedImporter
     {
         // Mirrors of the builder's JSON, field for field: JsonUtility matches names exactly and skips the rest.

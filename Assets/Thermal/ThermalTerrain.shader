@@ -1,4 +1,4 @@
-// The thermal shader for terrain (2026-11-02): Thermal/Base with a vertex stage of its own, for a terrain that raises
+// The thermal shader for terrain: Thermal/Base with a vertex stage of its own, for a terrain that raises
 // its meshes by a height map. All the physics is ThermalRadianceAtCamera's (ThermalSurfaceRadiance.hlsl), the same
 // function Thermal/Base calls, so the thermal camera sees the terrain exactly as it would see the same surface drawn
 // with Thermal/Base. The two places marked TERRAIN are the terrain's own: the height and the normal. With
@@ -24,6 +24,8 @@ Shader "Thermal/Terrain"
         _ThermalWindB ("Wind b (from the surface group)", Float) = 0.89
         _ThermalBackside ("Back side (thin objects)", Float) = 0
         _ThermalHistoryRow ("Stored heat row (from the surface group)", Float) = 0
+        _ThermalVapourDay ("Vapour conductance by day, m/s (from the surface group)", Float) = 0
+        _ThermalVapourNight ("Vapour conductance by night, m/s (from the surface group)", Float) = 0
     }
 
     SubShader
@@ -132,6 +134,19 @@ Shader "Thermal/Terrain"
                 float2 uv : TEXCOORD1;
             };
 
+            float _Emissivity;
+            float _SolarAbsorptivity;
+            TEXTURE2D(_ThermalPropertyMap);
+            SAMPLER(sampler_ThermalPropertyMap);
+            float _ThermalPropertyMapOn;
+            float4 _ThermalMapST;
+            float _ThermalWindA;
+            float _ThermalWindB;
+            float _ThermalBackside;
+            float _ThermalHistoryRow;
+            float _ThermalVapourDay;
+            float _ThermalVapourNight;
+
             // TERRAIN: how far the surface rises above the mesh at uv, in metres along the object's y: the height map,
             // read with SAMPLE_TEXTURE2D_LOD (no derivatives in a vertex stage). Here 0, a flat mesh.
             float TerrainHeight(float2 uv)
@@ -181,6 +196,8 @@ Shader "Thermal/Terrain"
                 p.windB = _ThermalWindB;
                 p.hasBack = _ThermalBackside;
                 p.historyRow = _ThermalHistoryRow;
+                p.vapourDay = _ThermalVapourDay;
+                p.vapourNight = _ThermalVapourNight;
                 return ThermalRadianceAtCamera(p);
             }
 #endif

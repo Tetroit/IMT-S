@@ -12,13 +12,14 @@ float4 _ThermalLutParams;
 float3 _ThermalSunDirection;
 float _ThermalAirTemperature;
 float4 _ThermalAirSubBandRadiance;     // the LUT at the air temperature, interpolated once per frame on the CPU
-float _ThermalWindSpeed;               // m/s at 10 m, open terrain (item 6)
+float _ThermalWindSpeed;               // m/s at 10 m, open terrain
 float _ThermalDirectNormalIrradiance;
 float _ThermalDiffuseHorizontalIrradiance;
 float _ThermalGlobalHorizontalIrradiance;
 float _ThermalGroundAlbedo;
+float _ThermalVapourPressure;         // hPa: the air's water vapour, from its dew point (latent heat)
 
-// D-013 sky tables, baked by ThermalEnvironment from ThermalMath.SkyEmissivity / SkyDiffuse.
+// Sky tables, baked by ThermalEnvironment from ThermalMath.SkyEmissivity / SkyDiffuse.
 // Dimensionless: multiply by _ThermalAirSubBandRadiance for in-band radiance, by T_air^4 for the balance.
 TEXTURE2D(_ThermalSkyView);
 SAMPLER(sampler_ThermalSkyView);
@@ -36,10 +37,11 @@ ThermalEnvironment MakeEnvironment()
     e.globalHorizontal  = _ThermalGlobalHorizontalIrradiance;
     e.groundAlbedo      = _ThermalGroundAlbedo;
     e.sunDirection      = _ThermalSunDirection;
+    e.vapourPressure    = _ThermalVapourPressure;
     return e;
 }
 
-// The LUT read exactly (item 10, 2026-10-27): its two neighbouring entries loaded unfiltered and blended in float. The
+// The LUT read exactly: its two neighbouring entries loaded unfiltered and blended in float. The
 // hardware's bilinear filter holds its weight in 8 bits, so a temperature on one of its 1/256 steps jumped a whole step
 // (0.0037 W/m²/sr, 0.11 NETD) whenever the GPU computed it one ulp apart from one frame to the next. ThermalEnvironment's
 // SubBandRadiance interpolates the same entries the same way on the CPU.
@@ -76,13 +78,16 @@ float2 SkyDiffuse(float normalY)
     return SAMPLE_TEXTURE2D_LOD(_ThermalSkyDiffuse, sampler_ThermalSkyDiffuse, float2(u, 0.5), 0).rg;
 }
 
-// Per sub-band, the sky's in-band emissivity in each: grey across the band for now.
+// The sky the camera sees along a normalised world direction, per sub-band (Thermal/Sky): the camera's sky from its
+// height, or the grey sky until a camera's sky table is built (none is without an atmosphere).
 float4 SkyRadiance(float3 direction)
 {
+    if (_ThermalCameraSkyParams.w > 0)
+        return CameraSkyAt(direction, _WorldSpaceCameraPos.y);
     return SkyViewEmissivity(direction) * _ThermalAirSubBandRadiance;
 }
 
-// Item 5 step 2, stored heat: the past samples ThermalEnvironment pushes each frame (sample 0 is now, the same values
+// Stored heat: the past samples ThermalEnvironment pushes each frame (sample 0 is now, the same values
 // as the globals above), and per surface group that stores heat its weights, row r's in [2r] and [2r + 1]. The ground
 // albedo and the shadow are the current ones for every sample.
 #define THERMAL_HISTORY_ROWS 5
@@ -104,6 +109,7 @@ ThermalHistory MakeHistory(int row)
         e.globalHorizontal  = _ThermalHistoryAir[k].w;
         e.groundAlbedo      = _ThermalGroundAlbedo;
         e.sunDirection      = _ThermalHistorySun[k].xyz;
+        e.vapourPressure    = _ThermalVapourPressure;   // the dew point holds through the day: now's
         h.past[k] = e;
         h.weight[k] = _ThermalHistoryWeights[row * 2 + k / 4][k % 4];
     }

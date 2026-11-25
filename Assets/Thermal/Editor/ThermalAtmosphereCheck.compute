@@ -1,10 +1,12 @@
-// Thermal > Atmosphere Check's kernels (the atmosphere, step 4): ThermalAtmosphere.hlsl's ThermalAtmosphereAlong, the
+// Thermal > Atmosphere Check's kernels: ThermalAtmosphere.hlsl's ThermalAtmosphereAlong, the
 // table read Thermal/Base does, run on the GPU at given points. ThermalAtmosphereCheck.cs compares them with
 // ThermalAtmosphereTable.Lookup on the CPU, on a table whose entries encode their row, column and channel and on a table
 // the march built.
 
 #pragma kernel Echo
 #pragma kernel Lookup
+#pragma kernel SkyReflected
+#pragma kernel CameraSky
 
 #include "../ThermalAtmosphere.hlsl"
 
@@ -34,4 +36,29 @@ void Lookup(uint3 id : SV_DispatchThreadID)
     ThermalAtmosphereAlong(p, tau, path);
     _TauOut[id.x] = tau;
     _PathOut[id.x] = path;
+}
+
+// The sky a surface reflects: SkyReflectedAt, the read ThermalSurfaceRadiance does, at given normals' world y.
+StructuredBuffer<float> _Normals;
+RWStructuredBuffer<float4> _SkyOut;
+
+[numthreads(64, 1, 1)]
+void SkyReflected(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Count)
+        return;
+    _SkyOut[id.x] = SkyReflectedAt(_Normals[id.x]);
+}
+
+// The camera's own sky (Thermal/Sky): CameraSkyAt, the read SkyRadiance does, at given directions (xyz, normalised here
+// as Thermal/Sky does) and heights (w, m above the ground).
+StructuredBuffer<float4> _CameraPoints;
+
+[numthreads(64, 1, 1)]
+void CameraSky(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _Count)
+        return;
+    float4 p = _CameraPoints[id.x];
+    _SkyOut[id.x] = CameraSkyAt(normalize(p.xyz), p.w);
 }
