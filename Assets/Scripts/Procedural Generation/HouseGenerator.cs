@@ -70,6 +70,7 @@ namespace ProceduralGeneration
         // Thermal properties of every draw, null without a thermal material.
         private MaterialPropertyBlock _properties;
         private TerrainCoordinator _coordinator;
+        private GpuTerrainRenderer _terrain;
         // Each house is 12 edges, 24 points.
         private Vector3[] _gizmoLines;
         private static readonly Plane[] FrustumPlanes = new Plane[6];
@@ -111,6 +112,8 @@ namespace ProceduralGeneration
 
         private TerrainCoordinator coordinator => _coordinator != null ? _coordinator : _coordinator = GetComponent<TerrainCoordinator>();
         private float meterScale => coordinator != null && coordinator.terrainConfig != null ? coordinator.terrainConfig.GetMeterScale() : 1f;
+        // Its earth curvature lowers the buildings, none without it.
+        private GpuTerrainRenderer terrain => _terrain != null ? _terrain : _terrain = GetComponent<GpuTerrainRenderer>();
 
         private void OnEnable()
         {
@@ -267,7 +270,8 @@ namespace ProceduralGeneration
 
         /// <summary>
         /// Draws the cells in view of <paramref name="camera"/> and within <see cref="_maxDrawDistance"/>, one draw per
-        /// cell and material.
+        /// cell and material. A cell is one merged mesh, so it is lowered as a whole by the terrain's earth curvature at
+        /// its centre, as seen from this camera; within a cell the drop varies by centimetres at the draw distance.
         /// </summary>
         private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
@@ -291,6 +295,7 @@ namespace ProceduralGeneration
                 receiveShadows = true,
                 matProps = ThermalProperties(),
             };
+            GpuTerrainRenderer terrain = this.terrain;
 
             foreach (var tile in _tiles.Values)
             {
@@ -298,16 +303,21 @@ namespace ProceduralGeneration
                 {
                     if (cell.worldBounds.SqrDistance(cameraPosition) > maxDistanceSqr)
                         continue;
-                    if (!GeometryUtility.TestPlanesAABB(FrustumPlanes, cell.worldBounds))
+                    float drop = terrain != null ? terrain.CurvatureDrop(cameraPosition, cell.worldBounds.center) : 0;
+                    Bounds bounds = cell.worldBounds;
+                    bounds.center -= new Vector3(0, drop, 0);
+                    if (!GeometryUtility.TestPlanesAABB(FrustumPlanes, bounds))
                         continue;
-                    renderParams.worldBounds = cell.worldBounds;
+                    renderParams.worldBounds = bounds;
+                    Matrix4x4 localToWorld = _cellsLocalToWorld;
+                    localToWorld.m13 -= drop;
                     for (int submesh = 0; submesh < cell.materials.Length; submesh++)
                     {
                         // Deleted since the bake.
                         if (cell.materials[submesh] == null)
                             continue;
                         renderParams.material = cell.materials[submesh];
-                        Graphics.RenderMesh(renderParams, cell.mesh, submesh, _cellsLocalToWorld);
+                        Graphics.RenderMesh(renderParams, cell.mesh, submesh, localToWorld);
                     }
                 }
             }
@@ -325,7 +335,7 @@ namespace ProceduralGeneration
                 return null;
             if (_properties == null)
                 _properties = new MaterialPropertyBlock();
-            thermalMaterial.WriteTo(_properties);
+            thermalMaterial.ApplyTo(_properties);
             return _properties;
         }
 

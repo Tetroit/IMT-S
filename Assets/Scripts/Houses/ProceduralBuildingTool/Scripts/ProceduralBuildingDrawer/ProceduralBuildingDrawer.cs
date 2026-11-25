@@ -1053,7 +1053,7 @@ public class ProceduralBuildingDrawer : MonoBehaviour
         {
             thermalBlock = new MaterialPropertyBlock();
         }
-        thermalMaterial.WriteTo(thermalBlock);
+        thermalMaterial.ApplyTo(thermalBlock);
         return thermalBlock;
     }
 

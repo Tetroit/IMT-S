@@ -56,6 +56,12 @@ namespace ProceduralGeneration
         [Min(4.1f)]
         [SerializeField] private float _lodDistance = 5f;
 
+        [Header("Earth curvature")]
+        [Tooltip("Radius in metres the terrain bends down with around each camera, 0 keeps it flat. Only the height " +
+                 "bends, the map's xz stay as they are. The thermal atmosphere's earth is 6371 km.")]
+        [Min(0)]
+        [SerializeField] private float _earthRadius = (float)ThermalMath.EarthRadius;
+
         [Header("Streaming")]
         [Tooltip("Full resolution tiles stream in around this, the coordinator's focus when empty.")]
         [SerializeField] private Transform _focus;
@@ -1011,6 +1017,51 @@ namespace ProceduralGeneration
 
         // ==================== SELECTION ====================
 
+        // Earth radius in unity units, 0 = flat (also while the terrain is not drawn, so what stands on it stays flat).
+        private float curvatureRadius => isActiveAndEnabled ? _earthRadius * _heightScale : 0;
+
+        /// <summary>
+        /// How far the terrain under <paramref name="point"/> is drawn below its flat height for a camera at
+        /// <paramref name="eye"/>. Trees and houses are lowered by it to stay on the curved terrain.
+        /// </summary>
+        internal float CurvatureDrop(Vector3 eye, Vector3 point)
+        {
+            float dx = point.x - eye.x, dz = point.z - eye.z;
+            return CurvatureDrop(Mathf.Sqrt(dx * dx + dz * dz));
+        }
+
+        /// <summary>
+        /// How far the curved terrain falls below the camera's horizontal plane at horizontal distance
+        /// <paramref name="distance"/>, as TerrainCurvatureDrop in GpuTerrain.hlsl.
+        /// </summary>
+        private float CurvatureDrop(float distance)
+        {
+            float radius = curvatureRadius;
+            if (radius <= 0)
+                return 0;
+            float s = Mathf.Sin(distance / (2 * radius));
+            return 2 * radius * s * s;
+        }
+
+        /// <summary>
+        /// Flat bounds lowered by the curvature drop as seen from <paramref name="eye"/>: the bottom by the drop at
+        /// the farthest corner, the top by the drop at the nearest point.
+        /// </summary>
+        internal Bounds Curved(Bounds bounds, Vector3 eye)
+        {
+            if (curvatureRadius <= 0)
+                return bounds;
+            Vector3 min = bounds.min, max = bounds.max;
+            float nearX = Mathf.Max(min.x - eye.x, 0, eye.x - max.x);
+            float nearZ = Mathf.Max(min.z - eye.z, 0, eye.z - max.z);
+            float farX = Mathf.Max(Mathf.Abs(eye.x - min.x), Mathf.Abs(eye.x - max.x));
+            float farZ = Mathf.Max(Mathf.Abs(eye.z - min.z), Mathf.Abs(eye.z - max.z));
+            min.y -= CurvatureDrop(Mathf.Sqrt(farX * farX + farZ * farZ));
+            max.y -= CurvatureDrop(Mathf.Sqrt(nearX * nearX + nearZ * nearZ));
+            bounds.SetMinMax(min, max);
+            return bounds;
+        }
+
         private Bounds NodeBounds(Tile tile, int depth, int x, int z)
         {
             int cells = 1 << depth;
@@ -1042,8 +1093,9 @@ namespace ProceduralGeneration
         /// </summary>
         private void SelectNode(Tile tile, int depth, int x, int z, Vector3 eye)
         {
+            // Culled where it is drawn, curved. Levels are picked on the flat distance, as the shader's morph.
             Bounds bounds = NodeBounds(tile, depth, x, z);
-            if (!GeometryUtility.TestPlanesAABB(_planes, bounds))
+            if (!GeometryUtility.TestPlanesAABB(_planes, Curved(bounds, eye)))
                 return;
 
             bool detail = tile.hasDetail;
@@ -1104,7 +1156,7 @@ namespace ProceduralGeneration
             TerrainAppearance appearance = this.appearance;
             ThermalMaterial thermalMaterial = appearance != null ? appearance.thermalMaterial : null;
             if (thermalMaterial != null)
-                thermalMaterial.WriteTo(block);
+                thermalMaterial.ApplyTo(block);
             block.SetBuffer(NodesId, state.nodes);
             block.SetBuffer(ClassesId, _classBuffer);
             block.SetTexture(HeightsId, _detail.heights);
@@ -1113,7 +1165,8 @@ namespace ProceduralGeneration
             block.SetTexture(BaseClassMapId, _base.classes);
             block.SetVector(ParamsId, new Vector4(_detail.heightSize, _detail.classSize, _detail.classMipCount, _heightScale));
             block.SetVector(BaseParamsId, new Vector4(_base.heightSize, _base.classSize, _base.classMipCount, 0));
-            block.SetVector(OffsetId, transform.position);
+            Vector3 offset = transform.position;
+            block.SetVector(OffsetId, new Vector4(offset.x, offset.y, offset.z, curvatureRadius));
 
             // Thermal cameras draw in the Thermal Terrain Feature's pass (OnThermalDraw), where the RenderObjects
             // override cannot replace the shader.
@@ -1127,7 +1180,7 @@ namespace ProceduralGeneration
                 shadowCastingMode = ShadowCastingMode.Off,
                 receiveShadows = false,
                 matProps = block,
-                worldBounds = _bounds,
+                worldBounds = Curved(_bounds, camera.transform.position),
             };
             Graphics.RenderPrimitivesIndexed(renderParams, MeshTopology.Triangles, _indices, _indexCount, 0, state.count);
         }

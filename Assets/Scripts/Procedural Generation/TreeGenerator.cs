@@ -44,6 +44,8 @@ namespace ProceduralGeneration
             // Coordinator space, world is recomputed from it when the transform moves.
             public Matrix4x4[] local;
             public Matrix4x4[] world;
+            // World lowered onto the curved terrain, refilled per camera.
+            public Matrix4x4[] curved;
         }
 
         private class TreeCell
@@ -65,6 +67,7 @@ namespace ProceduralGeneration
         // Thermal properties of every draw, null without a thermal material.
         private MaterialPropertyBlock _properties;
         private TerrainCoordinator _coordinator;
+        private GpuTerrainRenderer _terrain;
         // Tree i is drawn as the line [2i, 2i+1], in coordinator space.
         private Vector3[] _gizmoLines;
         private static readonly Plane[] FrustumPlanes = new Plane[6];
@@ -84,6 +87,8 @@ namespace ProceduralGeneration
 
         private TerrainCoordinator coordinator => _coordinator != null ? _coordinator : _coordinator = GetComponent<TerrainCoordinator>();
         private float meterScale => coordinator != null && coordinator.terrainConfig != null ? coordinator.terrainConfig.GetMeterScale() : 1f;
+        // Its earth curvature lowers the trees, none without it.
+        private GpuTerrainRenderer terrain => _terrain != null ? _terrain : _terrain = GetComponent<GpuTerrainRenderer>();
 
         private void OnEnable()
         {
@@ -154,7 +159,13 @@ namespace ProceduralGeneration
                     if (matrices[mesh] == null || matrices[mesh].Count == 0)
                         continue;
                     var local = matrices[mesh].ToArray();
-                    cell.batches.Add(new TreeBatch { mesh = meshes[mesh], local = local, world = new Matrix4x4[local.Length] });
+                    cell.batches.Add(new TreeBatch
+                    {
+                        mesh = meshes[mesh],
+                        local = local,
+                        world = new Matrix4x4[local.Length],
+                        curved = new Matrix4x4[local.Length],
+                    });
                     matrices[mesh].Clear();
                 }
                 UpdateWorldMatrices(cell, transform.localToWorldMatrix);
@@ -215,7 +226,8 @@ namespace ProceduralGeneration
         }
 
         /// <summary>
-        /// Draws the cells in view of <paramref name="camera"/> and within <see cref="_maxDrawDistance"/>.
+        /// Draws the cells in view of <paramref name="camera"/> and within <see cref="_maxDrawDistance"/>, every tree
+        /// lowered by the terrain's earth curvature at its position, as seen from this camera.
         /// </summary>
         private void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
@@ -240,6 +252,7 @@ namespace ProceduralGeneration
                 material = _treeMaterial,
                 matProps = ThermalProperties(),
             };
+            GpuTerrainRenderer terrain = this.terrain;
 
             foreach (var tile in _tiles.Values)
             {
@@ -247,25 +260,39 @@ namespace ProceduralGeneration
                 {
                     if (cell.worldBounds.SqrDistance(cameraPosition) > maxDistanceSqr)
                         continue;
-                    if (!GeometryUtility.TestPlanesAABB(FrustumPlanes, cell.worldBounds))
+                    Bounds bounds = terrain != null ? terrain.Curved(cell.worldBounds, cameraPosition) : cell.worldBounds;
+                    if (!GeometryUtility.TestPlanesAABB(FrustumPlanes, bounds))
                         continue;
-                    renderParams.worldBounds = cell.worldBounds;
+                    renderParams.worldBounds = bounds;
                     foreach (var batch in cell.batches)
                     {
                         // Deleted since the tile was built.
                         if (batch.mesh == null)
                             continue;
+                        Matrix4x4[] matrices = terrain != null ? Curve(batch, terrain, cameraPosition) : batch.world;
                         for (int submesh = 0; submesh < batch.mesh.subMeshCount; submesh++)
                         {
-                            for (int start = 0; start < batch.world.Length; start += MaxInstancesPerDraw)
+                            for (int start = 0; start < matrices.Length; start += MaxInstancesPerDraw)
                             {
-                                Graphics.RenderMeshInstanced(renderParams, batch.mesh, submesh, batch.world,
-                                    Mathf.Min(MaxInstancesPerDraw, batch.world.Length - start), start);
+                                Graphics.RenderMeshInstanced(renderParams, batch.mesh, submesh, matrices,
+                                    Mathf.Min(MaxInstancesPerDraw, matrices.Length - start), start);
                             }
                         }
                     }
                 }
             }
+        }
+
+        /// <summary>The batch's world matrices with every tree lowered by the curvature drop at its origin.</summary>
+        private static Matrix4x4[] Curve(TreeBatch batch, GpuTerrainRenderer terrain, Vector3 eye)
+        {
+            for (int i = 0; i < batch.world.Length; i++)
+            {
+                Matrix4x4 matrix = batch.world[i];
+                matrix.m13 -= terrain.CurvatureDrop(eye, new Vector3(matrix.m03, matrix.m13, matrix.m23));
+                batch.curved[i] = matrix;
+            }
+            return batch.curved;
         }
 
         /// <summary>
@@ -278,7 +305,7 @@ namespace ProceduralGeneration
                 return null;
             if (_properties == null)
                 _properties = new MaterialPropertyBlock();
-            _thermalMaterial.WriteTo(_properties);
+            _thermalMaterial.ApplyTo(_properties);
             return _properties;
         }
 

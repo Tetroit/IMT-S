@@ -39,7 +39,6 @@ namespace IMT.Thermal
             }
             m_Renderer.GetPropertyBlock(m_Block);
             material.ApplyTo(m_Block);
-            material.WriteTo(m_Block);
             m_Renderer.SetPropertyBlock(m_Block);
         }
 

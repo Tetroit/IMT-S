@@ -42,7 +42,7 @@ TEXTURE2D_ARRAY(_TerrainBaseClassMap);
 SAMPLER(sampler_TerrainLinearClamp);
 float4 _TerrainParams;      // detail pool. x: height texels per side, y: class texels per side, z: class mip count, w: unity units per metre
 float4 _TerrainBaseParams;  // base pool. x: height texels per side, y: class texels per side, z: class mip count
-float4 _TerrainOffset;  // xyz: world offset of the whole terrain (the coordinator's position)
+float4 _TerrainOffset;  // xyz: world offset of the whole terrain (the coordinator's position), w: earth radius in unity units, 0 = flat
 
 struct TerrainVertex
 {
@@ -100,6 +100,19 @@ float3 TerrainPosition(TerrainNode node, float2 grid, float mip)
     return float3(xz.x, TerrainHeightAt(node, TerrainUV(node, grid), mip), xz.y) + _TerrainOffset.xyz;
 }
 
+// How far the earth's surface falls below the camera's horizontal plane at a horizontal offset from the camera.
+// The map stays flat (mercator xz are taken as distances along the ground), only the height bends:
+// R (1 - cos(d / R)), written as 2R sin²(d / 2R) so float keeps its precision near the camera.
+// Must match GpuTerrainRenderer.CurvatureDrop.
+float TerrainCurvatureDrop(float2 fromEye)
+{
+    float radius = _TerrainOffset.w;
+    if (radius <= 0)
+        return 0;
+    float s = sin(length(fromEye) / (2 * radius));
+    return 2 * radius * s * s;
+}
+
 TerrainVertex TerrainVertexAt(uint vertexID, uint instanceID)
 {
     TerrainNode node = _TerrainNodes[instanceID];
@@ -118,6 +131,9 @@ TerrainVertex TerrainVertexAt(uint vertexID, uint instanceID)
     v.positionWS = TerrainPosition(node, grid, v.mip);
     // Skirts hang below the edges, they hide the gaps between tiles whose height maps differ at the border.
     v.positionWS.y -= skirt * 2.0 * max(node.size.x, node.size.y) / TERRAIN_GRID;
+    // Earth curvature around this camera. The morph above stays on the flat distance, as the CPU's level selection.
+    // Normals are not tilted, d / R is under half a degree within 50 km.
+    v.positionWS.y -= TerrainCurvatureDrop(v.positionWS.xz - _WorldSpaceCameraPos.xz);
     v.node = instanceID;
     return v;
 }
