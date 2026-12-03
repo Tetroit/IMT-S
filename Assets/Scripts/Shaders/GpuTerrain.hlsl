@@ -24,12 +24,13 @@ struct TerrainNode
 
 struct TerrainClass
 {
-    float2 propertyUV;  // cell of the thermal property map (spritesheet)
+    float4 propertyRect; // rectangle of the thermal property map (spritesheet) the class reads, xy: UV min, zw: UV size
     float windA;        // the surface group's numbers, as ThermalMaterial writes them
     float windB;
     float backside;
     float historyRow;
-    float2 padding;
+    float vapourDay;    // the surface group's vapour conductance by day and by night, m/s
+    float vapourNight;
     float4 color;       // the visual pass's color
 };
 
@@ -43,6 +44,7 @@ SAMPLER(sampler_TerrainLinearClamp);
 float4 _TerrainParams;      // detail pool. x: height texels per side, y: class texels per side, z: class mip count, w: unity units per metre
 float4 _TerrainBaseParams;  // base pool. x: height texels per side, y: class texels per side, z: class mip count
 float4 _TerrainOffset;  // xyz: world offset of the whole terrain (the coordinator's position), w: earth radius in unity units, 0 = flat
+float _TerrainPropertyTiling;   // repeats of a class's property rectangle per unity unit on the ground
 
 struct TerrainVertex
 {
@@ -169,6 +171,47 @@ TerrainClass TerrainClassAt(TerrainNode node, float2 uv)
         ? LOAD_TEXTURE2D_ARRAY_LOD(_TerrainClassMap, coord, (int)node.slice, mip).r
         : LOAD_TEXTURE2D_ARRAY_LOD(_TerrainBaseClassMap, coord, (int)node.slice, mip).r;
     return _TerrainClasses[(uint)(index * 255 + 0.5)];
+}
+
+// Where a terrain pixel reads its class's property rectangle, for SAMPLE_TEXTURE2D_LOD: the rectangle repeats over
+// the ground every 1 / _TerrainPropertyTiling unity units, from the terrain's own origin so moving the coordinator does
+// not slide it. textureSize is the sheet's texels, mipCount its mips.
+// The mip follows the screen footprint of the unwrapped UV, so repeat seams and class borders do not pick a wrong one,
+// but it stops where the rectangle is 2 texels wide: further mips would average neighbouring rectangles (the whole
+// sheet at a distance) and every class would read the same. The UV is kept half a texel of that mip inside the
+// rectangle, so the bilinear filter never reaches a neighbour either. lodBias makes the mip coarser (the normal map's
+// mip bias), within the same limit. u grows towards world +x and v towards world +z, see TerrainTangentFrame.
+float2 TerrainPropertyUV(TerrainClass surface, float3 positionWS, float2 textureSize, float mipCount, float lodBias, out float lod)
+{
+    float4 rect = surface.propertyRect;
+    float2 ground = (positionWS.xz - _TerrainOffset.xz) * _TerrainPropertyTiling;
+    float2 gradX = ddx(ground) * rect.zw * textureSize;
+    float2 gradY = ddy(ground) * rect.zw * textureSize;
+    float footprint = max(dot(gradX, gradX), dot(gradY, gradY));
+    float rectTexels = max(min(rect.z * textureSize.x, rect.w * textureSize.y), 1);
+    float maxLod = clamp(log2(rectTexels) - 1, 0, mipCount - 1);
+    lod = clamp(0.5 * log2(max(footprint, 1e-12)) + lodBias, 0, maxLod);
+
+    float2 inset = 0.5 * exp2(ceil(lod)) / textureSize;
+    inset = min(inset, rect.zw * 0.5);
+    float2 uv = rect.xy + frac(ground) * rect.zw;
+    return clamp(uv, rect.xy + inset, rect.xy + rect.zw - inset);
+}
+
+// Tangent frame of the property UV on the terrain, world space: T along growing u (world +x), B along growing v
+// (world +z), both on the surface of normal N (unit). A tangent space normal map's x and y follow them.
+void TerrainTangentFrame(float3 N, out float3 T, out float3 B)
+{
+    // A wall facing east or west has no +x on its surface: fall back to the frame of +z there.
+    float3 t = float3(1, 0, 0) - N * N.x;
+    if (dot(t, t) < 1e-6)
+    {
+        B = normalize(float3(0, 0, 1) - N * N.z);
+        T = cross(N, B);
+        return;
+    }
+    T = normalize(t);
+    B = cross(T, N);
 }
 
 #endif

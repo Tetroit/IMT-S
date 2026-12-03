@@ -70,7 +70,10 @@ MonoBehaviour:
   _coordinator: {fileID: 4978918690309816552}
   _thermalShader: {fileID: 4800000, guid: a50182482ae8f20428fa38a529fef31c, type: 3}
   _visualShader: {fileID: 4800000, guid: 127cdddb9cd3b7347904d5d04b95d3b7, type: 3}
+  _thermalMaterial: {fileID: 11400000, guid: 57a241b4be03cd14bb3f65fa81f9acda, type: 2}
+  _segmentationMap: {fileID: 11400000, guid: e56d008382a3b3b42a55bf6c93e7bb50, type: 2}
   _lodDistance: 5
+  _earthRadius: 6371000
   _focus: {fileID: 0}
   _detailSlices: 64
   _loadMargin: 0.25

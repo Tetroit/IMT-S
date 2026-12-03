@@ -1,3 +1,4 @@
+
 // The thermal shader for terrain: Thermal/Base with a vertex stage of its own, for a terrain that raises
 // its meshes by a height map. All the physics is ThermalRadianceAtCamera's (ThermalSurfaceRadiance.hlsl), the same
 // function Thermal/Base calls, so the thermal camera sees the terrain exactly as it would see the same surface drawn
@@ -20,6 +21,10 @@ Shader "Thermal/Terrain"
         [NoScaleOffset] _ThermalPropertyMap ("Property Map (R absorptivity, G emissivity, linear)", 2D) = "white" {}
         _ThermalPropertyMapOn ("Use Property Map", Float) = 0
         _ThermalMapST ("Map Tiling (xy) and Offset (zw)", Vector) = (1, 1, 0, 0)
+        // The thermal copy of a normal map (ThermalNormalBake): xyz as (n + 1) / 2, mips plain averages. GPU terrain only.
+        [NoScaleOffset] _ThermalNormalMap ("Normal Map (thermal copy)", 2D) = "bump" {}
+        _ThermalNormalStrength ("Normal Map On (its strength is baked in)", Range(0,1)) = 0
+        _ThermalNormalMipBias ("Normal Mip Bias", Float) = 0
         _ThermalWindA ("Wind a (from the surface group)", Float) = 2.38
         _ThermalWindB ("Wind b (from the surface group)", Float) = 0.89
         _ThermalBackside ("Back side (thin objects)", Float) = 0
@@ -60,6 +65,10 @@ Shader "Thermal/Terrain"
             SAMPLER(sampler_ThermalPropertyMap);
             float _ThermalPropertyMapOn;
             float4 _ThermalMapST;
+            TEXTURE2D(_ThermalNormalMap);
+            SAMPLER(sampler_ThermalNormalMap);
+            float _ThermalNormalStrength;
+            float _ThermalNormalMipBias;
             float _ThermalWindA;
             float _ThermalWindB;
             float _ThermalBackside;
@@ -94,22 +103,48 @@ Shader "Thermal/Terrain"
                 TerrainNode node = _TerrainNodes[IN.node];
                 TerrainClass surface = TerrainClassAt(node, IN.uv);
 
-                // As Thermal/Base, but the property map is read at the class's spritesheet cell (what the mesh
-                // terrain's uv0 held), at mip 0: the cell's uv jumps at class borders, so derivatives mean nothing there.
+                // As Thermal/Base, but the property map is read in the class's rectangle of the spritesheet
+                // (SegmentationUVMapping), repeated over the ground every Tile Metres. TerrainPropertyUV picks the
+                // mip, never coarser than the rectangle itself, so a distant class reads its own rectangle's mean and
+                // not the whole sheet's.
                 float absorptivity = _SolarAbsorptivity;
                 float emissivity = _Emissivity;
                 if (_ThermalPropertyMapOn > 0.5)
                 {
+                    uint width, height, mipCount;
+                    _ThermalPropertyMap.GetDimensions(0, width, height, mipCount);
+                    float lod;
+                    float2 uv = TerrainPropertyUV(surface, IN.positionWS, float2(width, height), mipCount, 0, lod);
                     float2 painted = SAMPLE_TEXTURE2D_LOD(_ThermalPropertyMap, sampler_ThermalPropertyMap,
-                                                          surface.propertyUV * _ThermalMapST.xy + _ThermalMapST.zw, 0).rg;
+                                                          uv * _ThermalMapST.xy + _ThermalMapST.zw, lod).rg;
                     absorptivity = painted.r;
                     emissivity = painted.g;
+                }
+
+                // The height map's normal, bent by the normal map as Thermal/Base bends the mesh's: read in the same
+                // rectangle as the property map (the sheets share a layout), with the frame of the terrain's UV.
+                // ThermalMaterial's baked copy, as in Thermal/Base: unit normals with the strength applied, mips their
+                // plain averages, kept unnormalised so the sun on the mean normal is the mean sun on the normals.
+                // The mip bias coarsens it, never past the rectangle. The shadow map keeps the geometry's normal.
+                float3 N = TerrainNormal(node, IN.uv, IN.mip);
+                if (_ThermalNormalStrength > 0)
+                {
+                    uint width, height, mipCount;
+                    _ThermalNormalMap.GetDimensions(0, width, height, mipCount);
+                    float lod;
+                    float2 uv = TerrainPropertyUV(surface, IN.positionWS, float2(width, height), mipCount,
+                                                  _ThermalNormalMipBias, lod);
+                    float3 nTS = SAMPLE_TEXTURE2D_LOD(_ThermalNormalMap, sampler_ThermalNormalMap,
+                                                      uv * _ThermalMapST.xy + _ThermalMapST.zw, lod).xyz * 2 - 1;
+                    float3 T, B;
+                    TerrainTangentFrame(N, T, B);
+                    N = nTS.x * T + nTS.y * B + nTS.z * N;
                 }
 
                 // The surface group comes with the class, so it changes from pixel to pixel (roads, fields, forest).
                 ThermalPixel p;
                 p.positionWS = IN.positionWS;
-                p.normalWS = TerrainNormal(node, IN.uv, IN.mip);
+                p.normalWS = N;
                 p.absorptivity = absorptivity;
                 p.emissivity = emissivity;
                 p.sunVisibility = MainLightRealtimeShadow(TransformWorldToShadowCoord(IN.positionWS));
@@ -117,6 +152,8 @@ Shader "Thermal/Terrain"
                 p.windB = surface.windB;
                 p.hasBack = surface.backside;
                 p.historyRow = surface.historyRow;
+                p.vapourDay = surface.vapourDay;
+                p.vapourNight = surface.vapourNight;
                 return ThermalRadianceAtCamera(p);
             }
 #else
@@ -134,16 +171,6 @@ Shader "Thermal/Terrain"
                 float2 uv : TEXCOORD1;
             };
 
-            float _Emissivity;
-            float _SolarAbsorptivity;
-            TEXTURE2D(_ThermalPropertyMap);
-            SAMPLER(sampler_ThermalPropertyMap);
-            float _ThermalPropertyMapOn;
-            float4 _ThermalMapST;
-            float _ThermalWindA;
-            float _ThermalWindB;
-            float _ThermalBackside;
-            float _ThermalHistoryRow;
             float _ThermalVapourDay;
             float _ThermalVapourNight;
 

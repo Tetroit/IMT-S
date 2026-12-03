@@ -23,8 +23,9 @@ namespace ProceduralGeneration
     /// Tiles are streamed, so GPU memory does not grow with the number of tiles: every tile keeps its baked base level in
     /// the base pool (from the area index, enough for its coarsest levels), and only the tiles close enough to
     /// <see cref="_focus"/> to be split further get a full resolution slice in the fixed size detail pool, read from their
-    /// tile file off the main thread. Pool resolutions are the baked ones. Class looks come from the
-    /// <see cref="TerrainAppearance"/> on this object.
+    /// tile file off the main thread. Pool resolutions are the baked ones. The thermal camera reads every class's
+    /// thermal values from <see cref="_thermalMaterial"/>'s property map, in the rectangle <see cref="_segmentationMap"/>
+    /// gives the class, repeated over the ground.
     /// Thermal cameras (renderers with the Thermal Terrain Feature) draw it with Thermal/Terrain in the feature's pass,
     /// every other camera, the scene view included, with ProceduralGeneration/GpuTerrainVisual.
     /// Only the coordinator's position moves the terrain, its rotation and scale are ignored.
@@ -49,6 +50,13 @@ namespace ProceduralGeneration
         [SerializeField] private Shader _thermalShader;
         [Tooltip("ProceduralGeneration/GpuTerrainVisual, found by name when empty.")]
         [SerializeField] private Shader _visualShader;
+
+        [Header("Thermal")]
+        [Tooltip("The terrain's thermal material: its property map is the spritesheet the segmentation map's rectangles " +
+                 "pick from. Its surface group is not used, every class has its own.")]
+        [SerializeField] private ThermalMaterial _thermalMaterial;
+        [Tooltip("Rectangle of the property map and surface group of every terrain class.")]
+        [SerializeField] private SegmentationUVMapping _segmentationMap;
 
         [Header("Level of detail")]
         [Tooltip("A node is split while the camera is closer than this many child node sizes. Higher keeps fine " +
@@ -80,7 +88,7 @@ namespace ProceduralGeneration
         [Min(1)]
         [SerializeField] private int _uploadsPerFrame = 2;
 
-        // GpuTerrain.hlsl's TerrainNode (52 bytes) and TerrainClass (48 bytes).
+        // GpuTerrain.hlsl's TerrainNode (52 bytes) and TerrainClass (56 bytes).
         [StructLayout(LayoutKind.Sequential)]
         private struct NodeData
         {
@@ -96,17 +104,19 @@ namespace ProceduralGeneration
         [StructLayout(LayoutKind.Sequential)]
         private struct ClassData
         {
-            public Vector2 propertyUV;
+            // xy: UV of the rectangle's bottom-left corner, zw: its UV size.
+            public Vector4 propertyRect;
             public float windA;
             public float windB;
             public float backside;
             public float historyRow;
-            public Vector2 padding;
+            public float vapourDay;
+            public float vapourNight;
             public Vector4 color;
         }
 
         private const int NodeStride = 13 * sizeof(float);
-        private const int ClassStride = 12 * sizeof(float);
+        private const int ClassStride = 14 * sizeof(float);
 
         private sealed class Tile
         {
@@ -271,6 +281,7 @@ namespace ProceduralGeneration
         private static readonly int ParamsId = Shader.PropertyToID("_TerrainParams");
         private static readonly int BaseParamsId = Shader.PropertyToID("_TerrainBaseParams");
         private static readonly int OffsetId = Shader.PropertyToID("_TerrainOffset");
+        private static readonly int PropertyTilingId = Shader.PropertyToID("_TerrainPropertyTiling");
 
         private readonly List<Tile> _tiles = new List<Tile>();
         // The coordinator's area that is uploaded, a new one is uploaded again.
@@ -1152,11 +1163,12 @@ namespace ProceduralGeneration
 
             MaterialPropertyBlock block = state.block;
             block.Clear();
-            // One draw for every tile, so they share the thermal material (property map) of the terrain they come from.
-            TerrainAppearance appearance = this.appearance;
-            ThermalMaterial thermalMaterial = appearance != null ? appearance.thermalMaterial : null;
-            if (thermalMaterial != null)
-                thermalMaterial.ApplyTo(block);
+            // One draw for every tile, so they share the terrain's thermal material (property map).
+            if (_thermalMaterial != null)
+                _thermalMaterial.ApplyTo(block);
+            // Repeats of a class's rectangle per Unity unit on the ground.
+            float tileMetres = _segmentationMap != null ? _segmentationMap.tileMetres : 10f;
+            block.SetFloat(PropertyTilingId, 1f / Mathf.Max(tileMetres * _heightScale, 1e-6f));
             block.SetBuffer(NodesId, state.nodes);
             block.SetBuffer(ClassesId, _classBuffer);
             block.SetTexture(HeightsId, _detail.heights);
@@ -1217,34 +1229,40 @@ namespace ProceduralGeneration
             return false;
         }
 
-        private TerrainAppearance appearance => _appearance != null ? _appearance : _appearance = GetComponent<TerrainAppearance>();
-        private TerrainAppearance _appearance;
+        public ThermalMaterial thermalMaterial => _thermalMaterial;
+        public SegmentationUVMapping segmentationMap => _segmentationMap;
+
+        /// <summary>The area being drawn, null before it is uploaded.</summary>
+        public AreaIndex area => _area;
 
         /// <summary>
-        /// Class settings from the <see cref="TerrainAppearance"/> every frame, so inspector edits of the UVs and groups
-        /// show at once.
+        /// Class settings from the <see cref="_segmentationMap"/> every frame, so inspector edits of the rectangles and
+        /// groups show at once.
         /// </summary>
         private void RefreshClasses()
         {
             if (_area == null)
                 return;
-            TerrainAppearance appearance = this.appearance;
             int count = Math.Min(_area.palette.Count, MaxClasses);
             for (int i = 0; i < count; i++)
             {
                 Color32 baked = i < _area.paletteColors.Count ? _area.paletteColors[i] : new Color32(128, 128, 128, 255);
-                GpuTerrainClassInfo info = appearance != null
-                    ? appearance.GetClassInfo(_area.palette[i], baked)
-                    : TerrainAppearance.DefaultClassInfo(baked);
+                GpuTerrainClassInfo info = _segmentationMap != null
+                    ? _segmentationMap.GetClassInfo(_area.palette[i], baked)
+                    : SegmentationUVMapping.DefaultClassInfo(baked);
+                Rect rect = info.propertyRect;
                 (float windA, float windB) = ThermalSurfaceGroups.Wind(info.surfaceGroup);
+                (float vapourDay, float vapourNight) = ThermalSurfaceGroups.Vapour(info.surfaceGroup);
                 Color color = info.color.linear;
                 _classData[i] = new ClassData
                 {
-                    propertyUV = info.propertyUV,
+                    propertyRect = new Vector4(rect.x, rect.y, rect.width, rect.height),
                     windA = windA,
                     windB = windB,
                     backside = ThermalSurfaceGroups.Back(info.surfaceGroup),
                     historyRow = ThermalSurfaceGroups.HistoryRow(info.surfaceGroup),
+                    vapourDay = vapourDay,
+                    vapourNight = vapourNight,
                     color = new Vector4(color.r, color.g, color.b, 1),
                 };
             }

@@ -73,7 +73,7 @@ namespace ProceduralGeneration.Editor
             var oldTiles = new List<GameObject>();
             foreach (Transform child in coordinator.transform)
             {
-                if (child.GetComponent<TerrainAppearance>() != null || child.GetComponent<HouseGenerator>() != null
+                if (child.GetComponent<HouseGenerator>() != null
                     || child.GetComponent<TreeGenerator>() != null || child.GetComponent<RoadNetworkBuilder>() != null)
                     oldTiles.Add(child.gameObject);
             }

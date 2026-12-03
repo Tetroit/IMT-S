@@ -45,12 +45,12 @@ namespace ProceduralGeneration
     }
 
     /// <summary>
-    /// What the GPU terrain draws a class with, from the <see cref="TerrainAppearance"/> settings.
+    /// What the GPU terrain draws a class with, from its <see cref="SegmentationUVMapping"/>.
     /// </summary>
     public struct GpuTerrainClassInfo
     {
-        /// <summary>Cell of the thermal property map (spritesheet).</summary>
-        public Vector2 propertyUV;
+        /// <summary>Rectangle of the thermal property map (spritesheet) the class reads, UV.</summary>
+        public Rect propertyRect;
         public ThermalSurfaceGroup surfaceGroup;
         /// <summary>Color of the visual pass.</summary>
         public Color color;

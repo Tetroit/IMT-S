@@ -28,7 +28,7 @@ namespace ProceduralGeneration.Baking
         public int pixelStep = 8;
         [Tooltip("Segmentation id of agriculture pixels, they are split by the closest agriculture color.")]
         public int agricultureSegID = 7;
-        [Tooltip("Agriculture pixels get the closest of these colors as their class. TerrainAppearance maps them to spritesheet cells.")]
+        [Tooltip("Agriculture pixels get the closest of these colors as their class. The GPU terrain's segmentation map gives them property map rectangles.")]
         public List<Color32> agricultureColors = new List<Color32>();
 
         [Header("Houses")]

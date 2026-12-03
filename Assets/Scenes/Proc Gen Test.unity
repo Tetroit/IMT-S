@@ -165,6 +165,8 @@ GameObject:
   - component: {fileID: 330585549}
   - component: {fileID: 330585548}
   - component: {fileID: 330585550}
+  - component: {fileID: 330585551}
+  - component: {fileID: 330585552}
   m_Layer: 0
   m_Name: Main Camera
   m_TagString: MainCamera
@@ -240,7 +242,7 @@ Transform:
   m_GameObject: {fileID: 330585543}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 46.8, y: 83.9, z: -24.9}
+  m_LocalPosition: {x: -1969, y: 132, z: -461}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -302,11 +304,11 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ad30f8dfbbb579e4d949aef2bf8cdd0e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::IMT.Thermal.ThermalCapture
-  m_Width: 1920
-  m_Height: 1080
+  m_Width: 2560
+  m_Height: 2048
   m_WriteFrames: 0
   m_OutputDirectory: Captures
-  m_LogCentrePixel: 1
+  m_LogCentrePixel: 0
 --- !u!114 &330585549
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -320,8 +322,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::IMT.Thermal.ThermalPreview
   m_Capture: {fileID: 330585548}
-  m_Low: 10
-  m_High: 65
+  m_Low: 32.1
+  m_High: 68.3
   m_DisplayGamma: 1
   m_Show: 1
   m_Layout: 0
@@ -360,8 +362,45 @@ MonoBehaviour:
   m_TimeScale: 1
   m_Paused: 0
   m_Sun: {fileID: 410087040}
-  m_Atmosphere: {fileID: 0}
+  m_Atmosphere: {fileID: -5647758424684089071, guid: fec8d06898d8968408b143ca49d37dac, type: 3}
   m_Camera: {fileID: 0}
+--- !u!114 &330585551
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 330585543}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e73a4c383e4ad5098929f855419e6a01, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::IMT.Thermal.ThermalFrameRecorder
+  m_WarmUpFrames: 120
+  m_Frames: 0
+  m_BudgetMs: 20
+  m_Uncapped: 1
+  m_OutputDirectory: Captures/timing
+--- !u!114 &330585552
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 330585543}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6548dd8a4ebe3f86b9b8c0136926a397, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::IMT.Thermal.ThermalFlight
+  m_Terrain: {fileID: 694728562}
+  m_Height: 400
+  m_Speed: 50
+  m_Pitch: 25
+  m_CircleRadius: 1000
+  m_Laps: 1
+  m_FrameRate: 50
+  m_StopAtEnd: 1
 --- !u!1 &410087039
 GameObject:
   m_ObjectHideFlags: 0
@@ -453,7 +492,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 410087039}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.100278884, y: 0.27354124, z: -0.02868724, w: 0.9561885}
+  m_LocalRotation: {x: 0.05502548, y: 0.34267226, z: -0.020110039, w: 0.93762654}
   m_LocalPosition: {x: 0, y: 3, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
@@ -489,6 +528,17 @@ MonoBehaviour:
   m_ShadowLayerMask: 1
   m_RenderingLayers: 1
   m_ShadowRenderingLayers: 1
+--- !u!114 &694728562 stripped
+MonoBehaviour:
+  m_CorrespondingSourceObject: {fileID: 4978918690309816552, guid: c6405a4286a8af24e85ff28bfcfcc383, type: 3}
+  m_PrefabInstance: {fileID: 434648007495870853}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8645f2bdbeaed2547aa302ce8c88115a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ProceduralGeneration.GeometryConfig
 --- !u!1 &832575517
 GameObject:
   m_ObjectHideFlags: 0
@@ -589,6 +639,18 @@ PrefabInstance:
     - target: {fileID: 3908744637763779836, guid: c6405a4286a8af24e85ff28bfcfcc383, type: 3}
       propertyPath: m_Name
       value: Terrain Coordinator
+      objectReference: {fileID: 0}
+    - target: {fileID: 4978918690309816552, guid: c6405a4286a8af24e85ff28bfcfcc383, type: 3}
+      propertyPath: drawTileGizmos
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 6063945911552341960, guid: c6405a4286a8af24e85ff28bfcfcc383, type: 3}
+      propertyPath: _maxDrawDistance
+      value: 20000
+      objectReference: {fileID: 0}
+    - target: {fileID: 8640316746265850712, guid: c6405a4286a8af24e85ff28bfcfcc383, type: 3}
+      propertyPath: m_Enabled
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 8865585934357303664, guid: c6405a4286a8af24e85ff28bfcfcc383, type: 3}
       propertyPath: _focus
