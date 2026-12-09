@@ -12,63 +12,63 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4f472de1bd72580499be02b9f5497f86, type: 3}
   m_Name: New Segmentation UV Mapping
   m_EditorClassIdentifier: Assembly-CSharp::ProceduralGeneration.SegmentationUVMapping
-  _tileMetres: 518.6
+  _tileMetres: 520
   _defaultRect:
     serializedVersion: 2
     x: 0
     y: 0.75
-    width: 0.25
-    height: 0.25
+    width: 0.249
+    height: 0.249
   _segmentRects:
   - key: 1
     value:
       serializedVersion: 2
       x: 0.25
       y: 0
-      width: 0.25
-      height: 0.25
+      width: 0.249
+      height: 0.249
   - key: 3
     value:
       serializedVersion: 2
       x: 0
       y: 0
-      width: 0.25
-      height: 0.25
+      width: 0.249
+      height: 0.249
   - key: 4
     value:
       serializedVersion: 2
       x: 0
       y: 0.5
-      width: 0.25
-      height: 0.25
+      width: 0.249
+      height: 0.249
   - key: 5
     value:
       serializedVersion: 2
       x: 0.25
       y: 0.25
-      width: 0.25
+      width: 0.249
       height: 0.25
   - key: 6
     value:
       serializedVersion: 2
       x: 0.5
       y: 0.25
-      width: 0.25
-      height: 0.25
+      width: 0.249
+      height: 0.249
   - key: 7
     value:
       serializedVersion: 2
       x: 0.75
       y: 0.25
-      width: 0.25
-      height: 0.25
+      width: 0.249
+      height: 0.249
   - key: 8
     value:
       serializedVersion: 2
       x: 0.25
       y: 0.5
-      width: 0.25
-      height: 0.25
+      width: 0.249
+      height: 0.249
   _agricultureRects: []
   _segmentSurfaceGroups: []
   _defaultSurfaceGroup: 11
