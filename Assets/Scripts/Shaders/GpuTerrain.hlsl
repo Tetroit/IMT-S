@@ -20,6 +20,21 @@ struct TerrainNode
     float slice;        // the tile's slice in the pool's height and class arrays
     float heightMip;    // height mip of the pool where one grid quad is one texel
     float pool;         // 1: detail pool (_TerrainHeights, _TerrainClassMap), 0: base pool (_TerrainBase*)
+    float tile;         // the node's tile in _TerrainTiles
+    // The tiles in _TerrainTiles just past the node's edges and corners, -1 none (inside the tile, or the area's
+    // edge), in TerrainNeighbour's order: NW, N, NE, W, E, SW, S, SE. Sampled where the height filter reaches
+    // over the tile's edge, so both sides of a seam read the same heights.
+    float4 neighbours0;
+    float4 neighbours1;
+};
+
+// A tile of the area as it is on the GPU right now (its pool changes as it streams).
+struct TerrainTile
+{
+    float2 origin;      // world xz of the north-west corner, without _TerrainOffset
+    float2 size;        // world size along x and z
+    float slice;
+    float pool;
 };
 
 struct TerrainClass
@@ -36,11 +51,13 @@ struct TerrainClass
 
 StructuredBuffer<TerrainNode> _TerrainNodes;
 StructuredBuffer<TerrainClass> _TerrainClasses;
+StructuredBuffer<TerrainTile> _TerrainTiles;
 TEXTURE2D_ARRAY(_TerrainHeights);       // detail pool: metres, row 0 north
 TEXTURE2D_ARRAY(_TerrainClassMap);      // detail pool: index into _TerrainClasses / 255
 TEXTURE2D_ARRAY(_TerrainBaseHeights);   // base pool, the same at a lower resolution
 TEXTURE2D_ARRAY(_TerrainBaseClassMap);
-SAMPLER(sampler_TerrainLinearClamp);
+// Trilinear: the morph moves the height mip continuously, a bilinear sampler would snap it to the nearest mip halfway.
+SAMPLER(sampler_TerrainTrilinearClamp);
 float4 _TerrainParams;      // detail pool. x: height texels per side, y: class texels per side, z: class mip count, w: unity units per metre
 float4 _TerrainBaseParams;  // base pool. x: height texels per side, y: class texels per side, z: class mip count
 float4 _TerrainOffset;  // xyz: world offset of the whole terrain (the coordinator's position), w: earth radius in unity units, 0 = flat
@@ -83,12 +100,94 @@ float3 TerrainPoolParams(TerrainNode node)
     return node.pool > 0.5 ? _TerrainParams.xyz : _TerrainBaseParams.xyz;
 }
 
+// Height texels per side of a pool's mip 0.
+float TerrainPoolHeightSize(float pool)
+{
+    return pool > 0.5 ? _TerrainParams.x : _TerrainBaseParams.x;
+}
+
+// Unity units, one slice on its own: clamped at its edges.
+float TerrainSliceHeight(float slice, float pool, float2 uv, float mip)
+{
+    float height = pool > 0.5
+        ? SAMPLE_TEXTURE2D_ARRAY_LOD(_TerrainHeights, sampler_TerrainTrilinearClamp, uv, slice, mip).r
+        : SAMPLE_TEXTURE2D_ARRAY_LOD(_TerrainBaseHeights, sampler_TerrainTrilinearClamp, uv, slice, mip).r;
+    return height * _TerrainParams.w;
+}
+
+// The tile past the node's edge or corner d (-1, 0 or 1 along u and v, not both 0), -1 if there is none.
+float TerrainNeighbour(TerrainNode node, int2 d)
+{
+    int i = (d.y + 1) * 3 + (d.x + 1);
+    i -= i > 4 ? 1 : 0;
+    return i < 4 ? node.neighbours0[i] : node.neighbours1[i - 4];
+}
+
+// One texel centre of the area's heights at mip, uv in the node's tile (possibly past its edge): read from the tile
+// that holds it, at the mip of that tile where a texel is as wide as the node tile's, so both sides of a seam read
+// the same value for it. Where no tile holds it (the area's edge, or a node wider than the smaller tiles past it)
+// the node's own tile, clamped, as without neighbours.
+float TerrainLatticeHeight(TerrainNode node, TerrainTile self, float2 uv, float mip, float worldTexel)
+{
+    float slice = self.slice;
+    float pool = self.pool;
+    float tileMip = mip;
+    int2 d = int2(uv.x < 0 ? -1 : (uv.x > 1 ? 1 : 0), uv.y < 0 ? -1 : (uv.y > 1 ? 1 : 0));
+    float neighbour = any(d != 0) ? TerrainNeighbour(node, d) : -1;
+    if (neighbour >= 0)
+    {
+        TerrainTile other = _TerrainTiles[(uint)neighbour];
+        float2 xz = self.origin + float2(uv.x, -uv.y) * self.size;
+        float2 otherUV = float2(xz.x - other.origin.x, other.origin.y - xz.y) / other.size;
+        if (all(otherUV >= 0) && all(otherUV <= 1))
+        {
+            slice = other.slice;
+            pool = other.pool;
+            tileMip = max(0, log2(worldTexel * TerrainPoolHeightSize(other.pool) / other.size.x));
+            uv = otherUV;
+        }
+    }
+    return TerrainSliceHeight(slice, pool, uv, tileMip);
+}
+
+// The bilinear filter at an integer mip done by hand, its four texels from whichever tile holds them.
+float TerrainSeamHeight(TerrainNode node, float2 uv, float mip)
+{
+    TerrainTile self = _TerrainTiles[(uint)node.tile];
+    float texels = TerrainPoolHeightSize(self.pool) * exp2(-mip);
+    float worldTexel = self.size.x / texels;
+    float2 t = uv * texels - 0.5;
+    float2 i0 = floor(t);
+    float2 f = t - i0;
+    float h00 = TerrainLatticeHeight(node, self, (i0 + float2(0.5, 0.5)) / texels, mip, worldTexel);
+    float h10 = TerrainLatticeHeight(node, self, (i0 + float2(1.5, 0.5)) / texels, mip, worldTexel);
+    float h01 = TerrainLatticeHeight(node, self, (i0 + float2(0.5, 1.5)) / texels, mip, worldTexel);
+    float h11 = TerrainLatticeHeight(node, self, (i0 + float2(1.5, 1.5)) / texels, mip, worldTexel);
+    return lerp(lerp(h00, h10, f.x), lerp(h01, h11, f.x), f.y);
+}
+
+// Unity units. The tiles are baked apart, each from its own source at its texel centres, so a slice clamped at its
+// edge disagrees with its neighbour there, and its central differences there come out a quarter of the slope. Within
+// half a texel of the edge (of the coarser of the two mips the trilinear filter reads) the filter is done by hand
+// over the seam instead, which is the same filter the hardware does inside: the heights, and so the normals, meet.
 float TerrainHeightAt(TerrainNode node, float2 uv, float mip)
 {
-    float height = node.pool > 0.5
-        ? SAMPLE_TEXTURE2D_ARRAY_LOD(_TerrainHeights, sampler_TerrainLinearClamp, uv, node.slice, mip).r
-        : SAMPLE_TEXTURE2D_ARRAY_LOD(_TerrainBaseHeights, sampler_TerrainLinearClamp, uv, node.slice, mip).r;
-    return height * _TerrainParams.w;
+    float coarseTexels = TerrainPoolHeightSize(node.pool) * exp2(-ceil(mip));
+    float2 t = uv * coarseTexels;
+    float height;
+    [branch] if (all(t >= 0.5) && all(t <= coarseTexels - 0.5))
+    {
+        height = TerrainSliceHeight(node.slice, node.pool, uv, mip);
+    }
+    else
+    {
+        float m0 = floor(mip);
+        float f = mip - m0;
+        height = TerrainSeamHeight(node, uv, m0);
+        [branch] if (f > 0)
+            height = lerp(height, TerrainSeamHeight(node, uv, m0 + 1), f);
+    }
+    return height;
 }
 
 float2 TerrainUV(TerrainNode node, float2 grid)
@@ -131,7 +230,9 @@ TerrainVertex TerrainVertexAt(uint vertexID, uint instanceID)
     v.mip = node.heightMip + k;
     v.uv = TerrainUV(node, grid);
     v.positionWS = TerrainPosition(node, grid, v.mip);
-    // Skirts hang below the edges, they hide the gaps between tiles whose height maps differ at the border.
+    // Skirts hang below the edges. TerrainHeightAt makes tiles meet where their nodes have the same level, the skirts
+    // hide the gaps left where they cannot (a tile only on the base pool next to a full resolution one). A skirt
+    // vertex keeps its edge vertex's uv and mip, so the skirt is shaded with the edge's normal, as the ground there.
     v.positionWS.y -= skirt * 2.0 * max(node.size.x, node.size.y) / TERRAIN_GRID;
     // Earth curvature around this camera. The morph above stays on the flat distance, as the CPU's level selection.
     // Normals are not tilted, d / R is under half a degree within 50 km.
@@ -141,7 +242,8 @@ TerrainVertex TerrainVertexAt(uint vertexID, uint instanceID)
 }
 
 // Unit, world space. Central differences of the height map one texel either side at the vertex's mip, over the metres
-// between them: the same at every level and stable while the camera moves, unlike ddx/ddy of the position.
+// between them: the same at every level and stable while the camera moves, unlike ddx/ddy of the position. At a tile's
+// edge the samples past it come from the neighbouring tile (TerrainHeightAt), so the normals on both sides agree.
 float3 TerrainNormal(TerrainNode node, float2 uv, float mip)
 {
     float texel = exp2(mip) / TerrainPoolParams(node).x;
@@ -212,6 +314,24 @@ void TerrainTangentFrame(float3 N, out float3 T, out float3 B)
     }
     T = normalize(t);
     B = cross(T, N);
+}
+
+// The height map's normal N (unit) bent by a class's rectangle of the normal map, as Thermal/Terrain lights it: read
+// in the same rectangle as the property map (the sheets share a layout), in TerrainTangentFrame. normalMap is
+// ThermalMaterial's thermal copy (ThermalNormalBake): unit normals with the strength baked in, as (n + 1) / 2, mips
+// their plain averages, so the result is kept unnormalised (the sun on the mean normal is the mean sun on the
+// normals). mapST is the material's tiling and offset of the sheet, mipBias coarsens the mip within the rectangle.
+float3 TerrainBentNormal(TerrainClass surface, float3 N, float3 positionWS, TEXTURE2D_PARAM(normalMap, normalSampler),
+                         float4 mapST, float mipBias)
+{
+    uint width, height, mipCount;
+    normalMap.GetDimensions(0, width, height, mipCount);
+    float lod;
+    float2 uv = TerrainPropertyUV(surface, positionWS, float2(width, height), mipCount, mipBias, lod);
+    float3 nTS = SAMPLE_TEXTURE2D_LOD(normalMap, normalSampler, uv * mapST.xy + mapST.zw, lod).xyz * 2 - 1;
+    float3 T, B;
+    TerrainTangentFrame(N, T, B);
+    return nTS.x * T + nTS.y * B + nTS.z * N;
 }
 
 #endif

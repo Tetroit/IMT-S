@@ -26,7 +26,7 @@ namespace ProceduralGeneration.Editor
             {
                 GUILayout.Label("Class", GUILayout.Width(150));
                 GUILayout.Label("Color", GUILayout.Width(40));
-                GUILayout.Label("Rect (x, y, w, h)", GUILayout.Width(170));
+                GUILayout.Label("Rect (x, y, w, h), top-left", GUILayout.Width(170));
                 GUILayout.Label("Surface group");
             }
             for (int i = 0; i < area.palette.Count; i++)

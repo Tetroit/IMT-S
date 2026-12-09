@@ -88,7 +88,25 @@ namespace ProceduralGeneration
         [Min(1)]
         [SerializeField] private int _uploadsPerFrame = 2;
 
-        // GpuTerrain.hlsl's TerrainNode (52 bytes) and TerrainClass (56 bytes).
+        [Header("Visual")]
+        [Tooltip("What cameras without the Thermal Terrain Feature (and the scene view) see of the terrain.")]
+        [SerializeField] private VisualView _visualView = VisualView.Lit;
+
+        /// <summary>What ProceduralGeneration/GpuTerrainVisual draws, its _TerrainView.</summary>
+        public enum VisualView
+        {
+            [Tooltip("Class colors lit by the main light, with the normal the thermal camera uses.")]
+            Lit = 0,
+            [Tooltip("The normal the thermal camera uses: the height map's, bent by the thermal material's normal map. " +
+                     "World space, xyz as rgb from -1..1 to 0..1.")]
+            Normals = 1,
+            [Tooltip("The height map's normal alone, world space as rgb.")]
+            HeightNormals = 2,
+            [Tooltip("Where each pixel reads the property map and normal map: rg is the UV in the sheet.")]
+            PropertyUV = 3,
+        }
+
+        // GpuTerrain.hlsl's TerrainNode (88 bytes), TerrainTile (24 bytes) and TerrainClass (56 bytes).
         [StructLayout(LayoutKind.Sequential)]
         private struct NodeData
         {
@@ -98,6 +116,19 @@ namespace ProceduralGeneration
             public Vector2 morph;
             public float slice;
             public float heightMip;
+            public float pool;
+            public float tile;
+            // Tile index past each edge and corner, -1 none: NW, N, NE, W / E, SW, S, SE.
+            public Vector4 neighbours0;
+            public Vector4 neighbours1;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TileData
+        {
+            public Vector2 origin;
+            public Vector2 size;
+            public float slice;
             public float pool;
         }
 
@@ -115,12 +146,17 @@ namespace ProceduralGeneration
             public Vector4 color;
         }
 
-        private const int NodeStride = 13 * sizeof(float);
+        private const int NodeStride = 22 * sizeof(float);
+        private const int TileStride = 6 * sizeof(float);
         private const int ClassStride = 14 * sizeof(float);
+        // How far past a tile's edge, in tile fractions, a neighbour is looked for.
+        private const double NeighbourProbe = 1e-6;
 
         private sealed class Tile
         {
             public AreaIndex.Entry entry;
+            // In _tiles and the shader's _TerrainTiles.
+            public int index;
             // World xz of the north-west corner and the size, without the coordinator's position.
             public Vector2 origin;
             public Vector2 size;
@@ -282,8 +318,17 @@ namespace ProceduralGeneration
         private static readonly int BaseParamsId = Shader.PropertyToID("_TerrainBaseParams");
         private static readonly int OffsetId = Shader.PropertyToID("_TerrainOffset");
         private static readonly int PropertyTilingId = Shader.PropertyToID("_TerrainPropertyTiling");
+        private static readonly int TilesId = Shader.PropertyToID("_TerrainTiles");
+        private static readonly int ViewId = Shader.PropertyToID("_TerrainView");
 
         private readonly List<Tile> _tiles = new List<Tile>();
+        // For the neighbour lookup: the tiles by key, and the zooms the area has, finest first.
+        private readonly Dictionary<TileBounds, Tile> _tilesByKey = new Dictionary<TileBounds, Tile>();
+        private readonly List<int> _zooms = new List<int>();
+        // _TerrainTiles, uploaded again when a tile's slice changes.
+        private TileData[] _tileData = Array.Empty<TileData>();
+        private GraphicsBuffer _tileBuffer;
+        private bool _tilesDirty;
         // The coordinator's area that is uploaded, a new one is uploaded again.
         private AreaIndex _area;
         private readonly SlicePool _base = new SlicePool("base", true);
@@ -448,6 +493,7 @@ namespace ProceduralGeneration
                     Logger.Logger.LogError($"Base level of tile {entry.key.zoom}-{entry.key.x}-{entry.key.y} could not be uploaded, it is not drawn: {e.Message}", "ProcGen", this);
                 }
             }
+            BuildTileTable();
             UpdateBounds();
             Logger.Logger.Log($"GPU terrain has {_tiles.Count.ToString()} tiles, {_area.palette.Count.ToString()} classes, " +
                               $"{Megabytes(_base.bytes)} MB base pool ({_base.capacity.ToString()} slices of {_base.heightSize.ToString()}²/{_base.classSize.ToString()}²), " +
@@ -488,7 +534,63 @@ namespace ProceduralGeneration
                 _base.Free(tile.baseSlice);
                 throw new InvalidOperationException("its base level is smaller than the base pool");
             }
+            tile.index = _tiles.Count;
             _tiles.Add(tile);
+            _tilesByKey[entry.key] = tile;
+        }
+
+        /// <summary>The neighbour lookup's zooms and the shader's tile table, once the tiles are added.</summary>
+        private void BuildTileTable()
+        {
+            _zooms.Clear();
+            foreach (var tile in _tiles)
+            {
+                if (!_zooms.Contains(tile.entry.key.zoom))
+                    _zooms.Add(tile.entry.key.zoom);
+            }
+            _zooms.Sort((a, b) => b.CompareTo(a));
+            _tileData = new TileData[_tiles.Count];
+            _tileBuffer?.Release();
+            _tileBuffer = _tiles.Count > 0 ? new GraphicsBuffer(GraphicsBuffer.Target.Structured, _tiles.Count, TileStride) : null;
+            _tilesDirty = true;
+        }
+
+        /// <summary>Uploads _TerrainTiles when a tile changed pool since the last upload.</summary>
+        private void UploadTileTable()
+        {
+            if (!_tilesDirty || _tileBuffer == null)
+                return;
+            for (int i = 0; i < _tiles.Count; i++)
+            {
+                Tile tile = _tiles[i];
+                _tileData[i] = new TileData
+                {
+                    origin = tile.origin,
+                    size = tile.size,
+                    slice = tile.hasDetail ? tile.detailSlice : tile.baseSlice,
+                    pool = tile.hasDetail ? 1 : 0,
+                };
+            }
+            _tileBuffer.SetData(_tileData);
+            _tilesDirty = false;
+        }
+
+        /// <summary>
+        /// Index of the tile holding the point at tile fractions <paramref name="u"/> (east), <paramref name="v"/>
+        /// (south) of <paramref name="tile"/>, a point past its edge; -1 when the area has none there. Tiles of any
+        /// zoom, finest first.
+        /// </summary>
+        private int FindNeighbour(Tile tile, double u, double v)
+        {
+            TileBounds key = tile.entry.key;
+            foreach (int zoom in _zooms)
+            {
+                double scale = zoom >= key.zoom ? (double)(1L << (zoom - key.zoom)) : 1.0 / (1L << (key.zoom - zoom));
+                var probe = new TileBounds((int)Math.Floor((key.x + u) * scale), (int)Math.Floor((key.y + v) * scale), zoom);
+                if (_tilesByKey.TryGetValue(probe, out Tile other) && other != tile)
+                    return other.index;
+            }
+            return -1;
         }
 
         /// <summary>Deepest quadtree level that still has a height texel per grid quad at <paramref name="texels"/>.</summary>
@@ -561,6 +663,7 @@ namespace ProceduralGeneration
                 {
                     _detail.Free(tile.detailSlice);
                     tile.detailSlice = -1;
+                    _tilesDirty = true;
                     changed = true;
                 }
             }
@@ -693,6 +796,7 @@ namespace ProceduralGeneration
                     continue;
                 }
                 tile.detailSlice = slice;
+                _tilesDirty = true;
                 uploads++;
             }
             return uploads > 0;
@@ -717,6 +821,7 @@ namespace ProceduralGeneration
                 return false;
             slice = worst.detailSlice;
             worst.detailSlice = -1;
+            _tilesDirty = true;
             return true;
         }
 
@@ -774,6 +879,8 @@ namespace ProceduralGeneration
             _indices = null;
             _classBuffer?.Release();
             _classBuffer = null;
+            _tileBuffer?.Release();
+            _tileBuffer = null;
             _base.Release();
             _detail.Release();
             DestroyObject(_thermalTerrainMaterial);
@@ -782,6 +889,8 @@ namespace ProceduralGeneration
             _visualMaterial = null;
 
             _tiles.Clear();
+            _tilesByKey.Clear();
+            _zooms.Clear();
             _area = null;
 
             // Loads still running finish into an older generation and are dropped.
@@ -1122,7 +1231,7 @@ namespace ProceduralGeneration
                 return;
             }
             int heightSize = detail ? _detail.heightSize : _base.heightSize;
-            _selected.Add(new NodeData
+            var node = new NodeData
             {
                 origin = new Vector2(tile.origin.x + x * size.x, tile.origin.y - z * size.y),
                 size = size,
@@ -1131,7 +1240,45 @@ namespace ProceduralGeneration
                 slice = detail ? tile.detailSlice : tile.baseSlice,
                 heightMip = Mathf.Max(0, Mathf.Log(heightSize / (float)(cells * GridSize), 2)),
                 pool = detail ? 1 : 0,
-            });
+                tile = tile.index,
+            };
+            SetNeighbours(ref node, tile, cells, x, z);
+            _selected.Add(node);
+        }
+
+        /// <summary>
+        /// The tiles past the node's edges and corners on the tile's border, where GpuTerrain.hlsl's height filter
+        /// reaches over the seam; -1 inside the tile, where it never does. Each found at the middle of the node's edge
+        /// (or its corner), so a node wider than the tiles past it gets the middle one, the rest of its edge stays
+        /// clamped as without neighbours.
+        /// </summary>
+        private void SetNeighbours(ref NodeData node, Tile tile, int cells, int x, int z)
+        {
+            node.neighbours0 = new Vector4(-1, -1, -1, -1);
+            node.neighbours1 = new Vector4(-1, -1, -1, -1);
+            bool west = x == 0, east = x == cells - 1, north = z == 0, south = z == cells - 1;
+            if (!west && !east && !north && !south)
+                return;
+            double middleU = (x + 0.5) / cells, middleV = (z + 0.5) / cells;
+            int i = 0;
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dz == 0)
+                        continue;
+                    int slot = i++;
+                    if ((dx < 0 && !west) || (dx > 0 && !east) || (dz < 0 && !north) || (dz > 0 && !south))
+                        continue;
+                    double u = dx < 0 ? -NeighbourProbe : dx > 0 ? 1 + NeighbourProbe : middleU;
+                    double v = dz < 0 ? -NeighbourProbe : dz > 0 ? 1 + NeighbourProbe : middleV;
+                    float neighbour = FindNeighbour(tile, u, v);
+                    if (slot < 4)
+                        node.neighbours0[slot] = neighbour;
+                    else
+                        node.neighbours1[slot - 4] = neighbour;
+                }
+            }
         }
 
         // ==================== DRAWING ====================
@@ -1144,6 +1291,7 @@ namespace ProceduralGeneration
             if (_tiles.Count == 0 || !EnsureResources())
                 return;
             RefreshClasses();
+            UploadTileTable();
 
             if (!_cameras.TryGetValue(camera, out var state))
             {
@@ -1171,6 +1319,8 @@ namespace ProceduralGeneration
             block.SetFloat(PropertyTilingId, 1f / Mathf.Max(tileMetres * _heightScale, 1e-6f));
             block.SetBuffer(NodesId, state.nodes);
             block.SetBuffer(ClassesId, _classBuffer);
+            block.SetBuffer(TilesId, _tileBuffer);
+            block.SetFloat(ViewId, (float)_visualView);
             block.SetTexture(HeightsId, _detail.heights);
             block.SetTexture(ClassMapId, _detail.classes);
             block.SetTexture(BaseHeightsId, _base.heights);
@@ -1256,7 +1406,8 @@ namespace ProceduralGeneration
                 Color color = info.color.linear;
                 _classData[i] = new ClassData
                 {
-                    propertyRect = new Vector4(rect.x, rect.y, rect.width, rect.height),
+                    // Top-left origin, y down, to the shader's UV: bottom-left origin, v up.
+                    propertyRect = new Vector4(rect.x, 1 - rect.y - rect.height, rect.width, rect.height),
                     windA = windA,
                     windB = windB,
                     backside = ThermalSurfaceGroups.Back(info.surfaceGroup),

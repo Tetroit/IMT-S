@@ -121,25 +121,14 @@ Shader "Thermal/Terrain"
                     emissivity = painted.g;
                 }
 
-                // The height map's normal, bent by the normal map as Thermal/Base bends the mesh's: read in the same
-                // rectangle as the property map (the sheets share a layout), with the frame of the terrain's UV.
-                // ThermalMaterial's baked copy, as in Thermal/Base: unit normals with the strength applied, mips their
-                // plain averages, kept unnormalised so the sun on the mean normal is the mean sun on the normals.
-                // The mip bias coarsens it, never past the rectangle. The shadow map keeps the geometry's normal.
+                // The height map's normal, bent by the normal map as Thermal/Base bends the mesh's, kept unnormalised
+                // (TerrainBentNormal). ProceduralGeneration/GpuTerrainVisual's Normals view shows this same normal.
+                // The shadow map keeps the geometry's normal.
                 float3 N = TerrainNormal(node, IN.uv, IN.mip);
                 if (_ThermalNormalStrength > 0)
-                {
-                    uint width, height, mipCount;
-                    _ThermalNormalMap.GetDimensions(0, width, height, mipCount);
-                    float lod;
-                    float2 uv = TerrainPropertyUV(surface, IN.positionWS, float2(width, height), mipCount,
-                                                  _ThermalNormalMipBias, lod);
-                    float3 nTS = SAMPLE_TEXTURE2D_LOD(_ThermalNormalMap, sampler_ThermalNormalMap,
-                                                      uv * _ThermalMapST.xy + _ThermalMapST.zw, lod).xyz * 2 - 1;
-                    float3 T, B;
-                    TerrainTangentFrame(N, T, B);
-                    N = nTS.x * T + nTS.y * B + nTS.z * N;
-                }
+                    N = TerrainBentNormal(surface, N, IN.positionWS,
+                                          TEXTURE2D_ARGS(_ThermalNormalMap, sampler_ThermalNormalMap),
+                                          _ThermalMapST, _ThermalNormalMipBias);
 
                 // The surface group comes with the class, so it changes from pixel to pixel (roads, fields, forest).
                 ThermalPixel p;

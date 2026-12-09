@@ -17,7 +17,9 @@ namespace ProceduralGeneration
         [Min(0.01f)]
         [SerializeField] private float _tileMetres = 10f;
 
-        [Header("Property map rectangles (UV, 0-1, origin bottom-left)")]
+        // Top-left origin, as image editors and sprite sheets measure: x right, y down, both 0-1 of the sheet.
+        // GpuTerrainRenderer turns them into the shader's bottom-left UV.
+        [Header("Property map rectangles (0-1 of the sheet, origin top-left, y down)")]
         [Tooltip("Rectangle of segments without an entry.")]
         [SerializeField] private Rect _defaultRect = new Rect(0, 0, 1, 1);
         [Tooltip("Rectangle per segment id.")]

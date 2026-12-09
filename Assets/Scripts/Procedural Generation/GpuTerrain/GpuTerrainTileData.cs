@@ -49,7 +49,10 @@ namespace ProceduralGeneration
     /// </summary>
     public struct GpuTerrainClassInfo
     {
-        /// <summary>Rectangle of the thermal property map (spritesheet) the class reads, UV.</summary>
+        /// <summary>
+        /// Rectangle of the thermal property map (spritesheet) the class reads, 0-1 of the sheet with the origin at its
+        /// top-left corner and y down, as <see cref="SegmentationUVMapping"/> takes it.
+        /// </summary>
         public Rect propertyRect;
         public ThermalSurfaceGroup surfaceGroup;
         /// <summary>Color of the visual pass.</summary>
